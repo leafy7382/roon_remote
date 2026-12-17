@@ -5,6 +5,8 @@ export function createQueueUI({ state, getActiveZone, toast }) {
   const stageList = document.getElementById("stage-queue-list");
   const metaEl = document.getElementById("queue-meta");
   const badgeEl = document.getElementById("queue-count-badge");
+  const stageCountMobile = document.getElementById("stage-queue-count");
+  const stageCountDesktop = document.getElementById("stage-queue-count-desktop");
 
   function buildQueueFragment(zone, items) {
     const frag = document.createDocumentFragment();
@@ -61,12 +63,15 @@ export function createQueueUI({ state, getActiveZone, toast }) {
     const zone = getActiveZone();
     const items = state.queue || [];
 
-    if (items.length > 0) {
-      badgeEl.textContent = items.length > 99 ? "99+" : String(items.length);
+    const countLabel = items.length > 0 ? (items.length > 99 ? "99+" : String(items.length)) : "";
+    if (countLabel) {
+      badgeEl.textContent = countLabel;
       badgeEl.classList.remove("hidden");
     } else {
       badgeEl.classList.add("hidden");
     }
+    if (stageCountMobile) stageCountMobile.textContent = countLabel ? `(${countLabel})` : "";
+    if (stageCountDesktop) stageCountDesktop.textContent = countLabel ? `(${countLabel})` : "";
 
     if (!zone) {
       metaEl.textContent = "No zone selected";

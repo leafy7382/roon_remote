@@ -18,7 +18,6 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   const searchForm = document.getElementById("browse-search-form");
   const searchInput = document.getElementById("browse-search-input");
   const backBtn = document.getElementById("btn-browse-back");
-  const homeBtn = document.getElementById("btn-browse-home");
   const refreshBtn = document.getElementById("btn-browse-refresh");
   const titleEl = document.getElementById("browse-title");
   const countEl = document.getElementById("browse-count");
@@ -30,6 +29,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   const containerEl = document.getElementById("browse-container");
   const sentinelEl = document.getElementById("browse-sentinel");
 
+  const layoutSegmented = document.getElementById("view-layout-segmented");
   const viewAutoBtn = document.getElementById("btn-view-auto");
   const viewListBtn = document.getElementById("btn-view-list");
 
@@ -154,7 +154,6 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   mobileStrip?.addEventListener("click", onHierarchyClick);
 
   backBtn.addEventListener("click", () => navigate({ pop_levels: 1 }));
-  homeBtn.addEventListener("click", () => navigate({ pop_all: true }));
   refreshBtn.addEventListener("click", () => navigate({ refresh_list: true }));
 
   // E-Ink book-style instant page turns
@@ -740,6 +739,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       backBtn.disabled = true;
       heroEl.classList.add("hidden");
       subbarEl.classList.add("hidden");
+      layoutSegmented?.classList.add("hidden");
       containerEl.innerHTML = `<div class="empty-state">Connect to a Roon Core to explore your library.</div>`;
       return;
     }
@@ -852,19 +852,22 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
 
     if (displayItems.length === 0) {
+      layoutSegmented?.classList.add("hidden");
       containerEl.innerHTML = `<div class="empty-state">${albumFilter && showAlbumsBar ? `No albums match "${albumFilter}".` : "No items in this view."}</div>`;
       return;
     }
 
     const isActionList = list?.hint === "action_list";
     const imageCount = displayItems.filter((it) => Boolean(it.image_key)).length;
-    renderedUseGrid =
-      layoutMode === "auto" &&
+    const canUseGrid =
       !isActionList &&
       !renderedShowHero &&
       displayItems.length > 0 &&
       imageCount >= Math.ceil(displayItems.length * 0.6) &&
       displayItems.every((it) => it.hint !== "header");
+
+    layoutSegmented?.classList.toggle("hidden", !canUseGrid);
+    renderedUseGrid = canUseGrid && layoutMode === "auto";
 
     containerEl.innerHTML = "";
     renderedWrap = document.createElement("div");

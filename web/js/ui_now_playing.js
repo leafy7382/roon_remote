@@ -34,6 +34,7 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
   const stageVolumes = document.getElementById("stage-volumes");
   const stageQueuePanel = document.getElementById("stage-queue-panel");
   const stageQueueBtn = document.getElementById("btn-stage-queue-toggle");
+  const stageTabSwitch = document.getElementById("stage-tab-switch");
 
   let isDraggingSeek = false;
   let draggingOutputId = null;
@@ -41,8 +42,16 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
   let lastEinkSeekPaint = 0;
   let volThrottle = null;
 
-  // Stage open / close
-  function openStage() {
+  // Stage open / close / tab switch
+  function setStageTab(tab) {
+    stageOverlay.dataset.stageTab = tab;
+    for (const btn of stageTabSwitch?.querySelectorAll("[data-stage-tab]") || []) {
+      btn.classList.toggle("active", btn.dataset.stageTab === tab);
+    }
+  }
+
+  function openStage(tab = "playing") {
+    setStageTab(tab);
     stageOverlay.classList.remove("hidden");
     lastEinkSeekPaint = 0;
     render();
@@ -54,11 +63,16 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
     return !stageOverlay.classList.contains("hidden");
   }
 
-  document.getElementById("dock-track-trigger").addEventListener("click", openStage);
-  document.getElementById("btn-open-stage").addEventListener("click", openStage);
+  document.getElementById("dock-track-trigger").addEventListener("click", () => openStage("playing"));
+  document.getElementById("btn-open-stage").addEventListener("click", () => openStage("playing"));
   document.getElementById("btn-close-stage").addEventListener("click", closeStage);
   stageQueueBtn.addEventListener("click", () => {
-    stageQueuePanel.classList.toggle("hidden");
+    const isOpen = stageQueuePanel.classList.toggle("open");
+    stageQueueBtn.classList.toggle("active", isOpen);
+  });
+  stageTabSwitch?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-stage-tab]");
+    if (btn) setStageTab(btn.dataset.stageTab);
   });
 
   // Mixer popover toggle
@@ -129,7 +143,6 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
     document.getElementById(`${prefix}-btn-prev`)?.addEventListener("click", () => sendControl("previous"));
     document.getElementById(`${prefix}-btn-playpause`)?.addEventListener("click", () => sendControl("playpause"));
     document.getElementById(`${prefix}-btn-next`)?.addEventListener("click", () => sendControl("next"));
-    document.getElementById(`${prefix}-btn-stop`)?.addEventListener("click", () => sendControl("stop"));
     document.getElementById(`${prefix}-btn-shuffle`)?.addEventListener("click", () => toggleSetting("shuffle"));
     document.getElementById(`${prefix}-btn-loop`)?.addEventListener("click", () => toggleSetting("loop"));
     document.getElementById(`${prefix}-btn-radio`)?.addEventListener("click", () => toggleSetting("radio"));
@@ -401,14 +414,12 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
       const prev = document.getElementById(`${prefix}-btn-prev`);
       const pp = document.getElementById(`${prefix}-btn-playpause`);
       const next = document.getElementById(`${prefix}-btn-next`);
-      const stop = document.getElementById(`${prefix}-btn-stop`);
       const shuf = document.getElementById(`${prefix}-btn-shuffle`);
       const lp = document.getElementById(`${prefix}-btn-loop`);
       const rad = document.getElementById(`${prefix}-btn-radio`);
       if (prev) prev.disabled = !zone?.is_previous_allowed;
       if (next) next.disabled = !zone?.is_next_allowed;
       if (pp) pp.disabled = !(zone && (zone.is_play_allowed || zone.is_pause_allowed));
-      if (stop) stop.disabled = !zone || zone.state === "stopped";
       if (shuf) shuf.classList.toggle("active", Boolean(zone?.settings?.shuffle));
       if (rad) rad.classList.toggle("active", Boolean(zone?.settings?.auto_radio));
       if (lp) {

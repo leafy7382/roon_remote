@@ -101,7 +101,9 @@ toggleQueueBtn.addEventListener("click", () => setQueueOpen(!queueDrawer.classLi
 document.getElementById("btn-close-queue").addEventListener("click", () => setQueueOpen(false));
 
 // Canvas view switching (Browse vs Zones on mobile)
+const canvasRoot = document.getElementById("canvas-root");
 function showCanvasView(name) {
+  if (canvasRoot) canvasRoot.dataset.view = name;
   for (const v of document.querySelectorAll(".canvas-view")) {
     v.classList.toggle("active", v.id === `view-${name}`);
   }
@@ -114,14 +116,7 @@ for (const btn of document.querySelectorAll(".mobile-nav-btn")) {
   btn.addEventListener("click", () => {
     const target = btn.dataset.mobileView;
     if (target === "stage") {
-      nowPlayingUI.openStage();
-      return;
-    }
-    if (target === "queue") {
-      setQueueOpen(true);
-      for (const b of document.querySelectorAll(".mobile-nav-btn")) {
-        b.classList.toggle("active", b.dataset.mobileView === "queue");
-      }
+      nowPlayingUI.openStage("playing");
       return;
     }
     setQueueOpen(false);
@@ -156,8 +151,6 @@ const browseUI = createBrowseUI({
   onShowBrowseView: () => showCanvasView("browse"),
 });
 uiReady = true;
-
-document.getElementById("btn-rail-search")?.addEventListener("click", () => browseUI.focusSearch());
 
 function renderAll() {
   connectUI.render();

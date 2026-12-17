@@ -39,18 +39,10 @@
             <span class="brand-mark" aria-hidden="true"></span>
             <span class="brand-name">ROON</span>
           </div>
-          <button id="btn-theme-toggle" class="tool-btn" title="Toggle Light / Dark theme (T)" aria-label="Toggle theme">
+          <button id="btn-theme-toggle" class="tool-btn" title="Toggle theme: Dark / Light / E-Ink (T)" aria-label="Toggle theme">
             <svg id="theme-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75"></svg>
           </button>
         </div>
-
-        <button id="btn-rail-search" class="rail-search-trigger" title="Search library (/)">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
-            <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
-          </svg>
-          <span>Search…</span>
-          <kbd>/</kbd>
-        </button>
 
         <div class="rail-scroll">
           <div class="rail-section">
@@ -106,32 +98,32 @@
       </aside>
 
       <!-- Main Center Canvas -->
-      <main class="canvas">
+      <main class="canvas" id="canvas-root" data-view="browse">
         <!-- Sticky Top Bar inside Canvas -->
         <header class="canvas-topbar">
           <div class="canvas-nav">
-            <button id="btn-browse-back" class="tool-btn" title="Back" aria-label="Back" disabled>
+            <button id="btn-browse-back" class="tool-btn browse-only" title="Back" aria-label="Back" disabled>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
-            <button id="btn-browse-home" class="tool-btn" title="Top of section" aria-label="Top of section">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-            </button>
-            <div class="canvas-crumb">
+            <div class="canvas-crumb browse-only">
               <span id="browse-title" class="crumb-title">Explore</span>
               <span id="browse-count" class="crumb-count mono"></span>
+            </div>
+            <div class="canvas-crumb zones-only">
+              <span class="crumb-title">Zones</span>
             </div>
           </div>
 
           <div class="canvas-tools">
-            <form id="browse-search-form" class="inline-search">
+            <form id="browse-search-form" class="inline-search browse-only">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
                 <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
               </svg>
-              <input id="browse-search-input" type="search" placeholder="Search library…" autocomplete="off" />
+              <input id="browse-search-input" type="search" placeholder="Search library… (/)" autocomplete="off" />
             </form>
 
-            <div class="segmented" role="group" aria-label="View layout">
-              <button id="btn-view-auto" class="seg-btn active" data-layout="auto" title="Grid / Smart layout">
+            <div id="view-layout-segmented" class="segmented browse-only hidden" role="group" aria-label="View layout">
+              <button id="btn-view-auto" class="seg-btn active" data-layout="auto" title="Grid layout">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7.5" height="7.5"/><rect x="13.5" y="3" width="7.5" height="7.5"/><rect x="3" y="13.5" width="7.5" height="7.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5"/></svg>
               </button>
               <button id="btn-view-list" class="seg-btn" data-layout="list" title="Dense list view">
@@ -139,7 +131,7 @@
               </button>
             </div>
 
-            <button id="btn-browse-refresh" class="tool-btn" title="Refresh" aria-label="Refresh">
+            <button id="btn-browse-refresh" class="tool-btn browse-only" title="Refresh" aria-label="Refresh">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
             </button>
 
@@ -196,7 +188,7 @@
         </section>
 
         <!-- E-Ink Page Turn Bar (flush at bottom of canvas, visible only in data-theme="eink") -->
-        <div id="eink-pager" class="eink-pager" aria-label="Page navigation">
+        <div id="eink-pager" class="eink-pager browse-only" aria-label="Page navigation">
           <button id="btn-eink-prev-page" class="btn btn-outline eink-page-btn" title="Previous page">↑ Prev Page</button>
           <button id="btn-eink-next-page" class="btn btn-outline eink-page-btn" title="Next page">↓ Next Page</button>
         </div>
@@ -304,25 +296,28 @@
       <div id="mixer-popover" class="popover hidden" role="dialog" aria-label="Zone volume and outputs"></div>
     </footer>
 
-    <!-- Mobile Bottom Navigation -->
+    <!-- Mobile Bottom Navigation (3 clean tabs; Playing includes Up Next toggle) -->
     <nav class="mobile-nav" aria-label="Mobile navigation">
       <button class="mobile-nav-btn active" data-mobile-view="browse">Library</button>
-      <button class="mobile-nav-btn" data-mobile-view="queue">Queue</button>
-      <button class="mobile-nav-btn" data-mobile-view="zones">Zones</button>
       <button class="mobile-nav-btn" data-mobile-view="stage">Playing</button>
+      <button class="mobile-nav-btn" data-mobile-view="zones">Zones</button>
     </nav>
   </div>
 
-  <!-- Full-Screen Audiophile Stage Now Playing Overlay -->
-  <div id="stage-overlay" class="stage-overlay hidden" role="dialog" aria-modal="true" aria-label="Now Playing Stage">
+  <!-- Full-Screen Audiophile Stage Overlay (Playing + Up Next toggle) -->
+  <div id="stage-overlay" class="stage-overlay hidden" data-stage-tab="playing" role="dialog" aria-modal="true" aria-label="Now Playing Stage">
     <div class="stage-ambient" id="stage-ambient"></div>
     <header class="stage-topbar">
       <div class="stage-zone-label">
-        <span class="rail-label">NOW PLAYING</span>
+        <span class="rail-label stage-kicker">NOW PLAYING</span>
         <span id="stage-zone-name" class="stage-zone-pill"></span>
       </div>
       <div class="stage-top-actions">
-        <button id="btn-stage-queue-toggle" class="btn btn-outline btn-sm">Up Next</button>
+        <div id="stage-tab-switch" class="segmented stage-tab-switch" role="tablist" aria-label="Playing or Up Next">
+          <button class="sort-btn active" data-stage-tab="playing" role="tab">Playing</button>
+          <button class="sort-btn" data-stage-tab="queue" role="tab">Up Next <span id="stage-queue-count" class="mono small"></span></button>
+        </div>
+        <button id="btn-stage-queue-toggle" class="btn btn-outline btn-sm desktop-stage-queue-btn">Up Next <span id="stage-queue-count-desktop" class="mono small"></span></button>
         <button id="btn-close-stage" class="tool-btn" title="Close Stage (Esc)" aria-label="Close Now Playing">&times;</button>
       </div>
     </header>
@@ -371,16 +366,13 @@
           <button id="stage-btn-radio" class="t-btn" title="Roon Radio" aria-label="Roon Radio">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48 0a6 6 0 0 1 0-8.49"/></svg>
           </button>
-          <button id="stage-btn-stop" class="t-btn" title="Stop" aria-label="Stop">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
-          </button>
         </div>
 
         <div id="stage-volumes" class="stage-volumes"></div>
       </div>
 
-      <aside id="stage-queue-panel" class="stage-queue-panel hidden">
-        <div class="rail-label" style="margin-bottom: 12px;">UP NEXT</div>
+      <aside id="stage-queue-panel" class="stage-queue-panel">
+        <div class="rail-label stage-queue-heading" style="margin-bottom: 12px;">UP NEXT</div>
         <div id="stage-queue-list" class="queue-list"></div>
       </aside>
     </div>

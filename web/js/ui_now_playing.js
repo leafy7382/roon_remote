@@ -1,4 +1,4 @@
-import { api, createOutputSliderRow, formatTime, formatVolume, imageUrl, isEinkTheme, stepOutputVolume } from "./api.js?v=2";
+import { api, createOutputSliderRow, formatTime, formatVolume, imageUrl, isEinkTheme, splitClassicalNowPlaying, stepOutputVolume } from "./api.js?v=2";
 
 export function createNowPlayingUI({ state, getActiveZone, toast, openModal, selectZone }) {
   // Dock elements
@@ -24,6 +24,7 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
   const stageZoneName = document.getElementById("stage-zone-name");
   const stageArtFrame = document.getElementById("stage-art-frame");
   const stageTitle = document.getElementById("stage-title");
+  const stageMovement = document.getElementById("stage-movement");
   const stageArtist = document.getElementById("stage-artist");
   const stageAlbum = document.getElementById("stage-album");
   const stageScrubFill = document.getElementById("stage-scrubber-fill");
@@ -368,14 +369,25 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
     const artist = np?.three_line?.line2 || np?.two_line?.line2 || "";
     const album = np?.three_line?.line3 || "";
     const imgKey = np?.image_key || "";
+    const classical = np ? splitClassicalNowPlaying(title) : null;
 
-    dockTitle.textContent = title;
-    dockSub.textContent = artist ? (album ? `${artist} — ${album}` : artist) : (zone?.display_name || "Select a zone");
+    if (classical) {
+      dockTitle.textContent = classical.movement;
+      dockSub.textContent = artist ? `${classical.work} · ${artist}` : classical.work;
+      stageTitle.textContent = classical.work;
+      stageMovement.textContent = classical.movement;
+      stageMovement.classList.remove("hidden");
+    } else {
+      dockTitle.textContent = title;
+      dockSub.textContent = artist ? (album ? `${artist} — ${album}` : artist) : (zone?.display_name || "Select a zone");
+      stageTitle.textContent = title;
+      stageMovement.textContent = "";
+      stageMovement.classList.add("hidden");
+    }
     dockZoneName.textContent = zone?.display_name || "No zone";
     dockEqBars.classList.toggle("hidden", !isPlaying);
 
     stageZoneName.textContent = zone?.display_name || "No zone";
-    stageTitle.textContent = title;
     stageArtist.textContent = artist;
     stageAlbum.textContent = album;
 

@@ -1,4 +1,4 @@
-import { api, formatTime, imageUrl } from "./api.js?v=2";
+import { api, formatTime, imageUrl, splitClassicalNowPlaying } from "./api.js?v=2";
 
 export function createQueueUI({ state, getActiveZone, toast }) {
   const drawerList = document.getElementById("queue-list");
@@ -39,14 +39,23 @@ export function createQueueUI({ state, getActiveZone, toast }) {
 
       const main = document.createElement("div");
       main.className = "row-main";
-      const t1 = document.createElement("div");
-      t1.className = "row-title";
-      t1.textContent = item.three_line?.line1 || item.two_line?.line1 || item.one_line?.line1 || "Track";
-      const t2 = document.createElement("div");
-      t2.className = "row-sub";
+      const rawTitle = item.three_line?.line1 || item.two_line?.line1 || item.one_line?.line1 || "Track";
+      const classical = splitClassicalNowPlaying(rawTitle);
       const artist = item.three_line?.line2 || item.two_line?.line2 || "";
       const album = item.three_line?.line3 || "";
-      t2.textContent = album ? `${artist} · ${album}` : artist;
+
+      const t1 = document.createElement("div");
+      t1.className = "row-title";
+      t1.textContent = classical ? classical.movement : rawTitle;
+      const t2 = document.createElement("div");
+      t2.className = "row-sub";
+      t2.textContent = classical
+        ? artist
+          ? `${classical.work} · ${artist}`
+          : classical.work
+        : album
+        ? `${artist} · ${album}`
+        : artist;
       main.append(t1, t2);
 
       const dur = document.createElement("span");

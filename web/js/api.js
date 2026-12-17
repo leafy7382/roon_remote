@@ -40,6 +40,47 @@ export function formatVolume(value, type) {
   return type === "db" ? `${value.toFixed(1)} dB` : `${Math.round(value)}`;
 }
 
+export const MOVEMENT_START_RE =
+  /^(?:[IVXLCDM]{1,5}(?:\.|\s+[-–—])(?:\s+|$)|[0-9]{1,2}\.(?:\s+|$)|(?:No\.\s*\d+|Act\s+[IVX0-9]+|Part\s+[IVX0-9]+|Allegro|Allegretto|Adagio|Andante|Andantino|Presto|Largo|Larghetto|Lento|Moderato|Maestoso|Vivace|Grave|Scherzo|Finale|Prelude|Prélude|Fugue|Overture|Ouverture|Aria|Recitative|Recitativo|Chorus|Chorale|Choral|Sinfonia|Sinfony|Kyrie|Gloria|Credo|Sanctus|Agnus|Menuet|Minuet|Rondo|Intermezzo|Tema|Theme|Variation|Introduction|Cadenza|Coda|Marcia|Toccata|Sarabande|Courante|Allemande|Gigue|Bourrée|Gavotte|Passacaglia|Chaconne|Capriccio|Fantasia|Siciliana|Romanze|Romance|Nocturne|Impromptu|Etude|Étude|Waltz|Valse|Mazurka|Polonaise|Berceuse|Barcarolle|Langsam|Lebhaft|Trauermarsch)\b)/i;
+
+/** Collapses Roon's duplicate "Work: Composer: Work" prefixes into a single clean work title. */
+export function cleanWorkTitle(prefixSegs) {
+  if (!prefixSegs || prefixSegs.length === 0) return "";
+  if (prefixSegs.length === 1) return prefixSegs[0].trim();
+  const first = prefixSegs[0].trim();
+  const firstLower = first.toLowerCase();
+  const hasRepeat = prefixSegs.slice(1).some((s) => {
+    const sl = s.trim().toLowerCase();
+    return (
+      sl === firstLower ||
+      (firstLower.length >= 12 && sl.length >= 12 && (firstLower.startsWith(sl) || sl.startsWith(firstLower)))
+    );
+  });
+  return hasRepeat ? first : prefixSegs.map((s) => s.trim()).join(": ");
+}
+
+/** Splits a single classical Now Playing title into `{ work, movement }` when a clear Work: Movement pattern is present. */
+export function splitClassicalNowPlaying(rawTitle) {
+  const title = String(rawTitle || "").trim();
+  const segs = title.split(/:\s+/).filter(Boolean);
+  if (segs.length < 2) return null;
+
+  // Find first segment (after index 0) that looks like a movement / part
+  let movIdx = -1;
+  for (let i = 1; i < segs.length; i++) {
+    if (MOVEMENT_START_RE.test(segs[i])) {
+      movIdx = i;
+      break;
+    }
+  }
+  if (movIdx === -1) return null;
+
+  const work = cleanWorkTitle(segs.slice(0, movIdx));
+  const movement = segs.slice(movIdx).join(": ").trim();
+  if (!work || !movement || work.length < 4) return null;
+  return { work, movement };
+}
+
 let sharedVolTimer = null;
 
 export function isEinkTheme() {

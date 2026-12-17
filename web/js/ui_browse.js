@@ -1,4 +1,4 @@
-import { api, imageUrl } from "./api.js?v=2";
+import { api, cleanWorkTitle, imageUrl, MOVEMENT_START_RE } from "./api.js?v=2";
 
 const PAGE_SIZE = 72;
 const BULK_PAGE_SIZE = 500;
@@ -9,6 +9,102 @@ function splitTrackNumber(title) {
   const m = String(title || "").match(/^(\d{1,3})\.\s+(.+)$/);
   if (m) return { num: m[1].padStart(2, "0"), cleanTitle: m[2] };
   return { num: null, cleanTitle: title || "" };
+}
+
+function parseWorkCandidate(item) {
+  if (item.hint !== "action_list" || !item.item_key || item.image_key) return null;
+  const { num, cleanTitle } = splitTrackNumber(item.title);
+  const segs = cleanTitle
+    .split(/:\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segs.length < 2) return null;
+
+  let movIdx = -1;
+  for (let i = 1; i < segs.length; i++) {
+    if (MOVEMENT_START_RE.test(segs[i])) {
+      movIdx = i;
+      break;
+    }
+  }
+  const prefix = movIdx >= 1 ? segs.slice(0, movIdx) : segs.slice(0, -1);
+  const key = prefix.map((s) => s.toLowerCase()).join("\u0000");
+  return { item, num, cleanTitle, segs, movIdx, prefix, key };
+}
+
+/**
+ * Groups runs of >=2 consecutive classical movements sharing an identical work prefix
+ * into structured Work blocks. Leaves single-movement / non-classical tracks untouched.
+ */
+function groupClassicalTracks(items) {
+  const blocks = [];
+  let workCount = 0;
+  let groupedTrackCount = 0;
+  let i = 0;
+
+  while (i < items.length) {
+    const first = parseWorkCandidate(items[i]);
+    if (!first) {
+      blocks.push({ type: "item", item: items[i] });
+      i++;
+      continue;
+    }
+
+    const run = [first];
+    let j = i + 1;
+    while (j < items.length) {
+      const next = parseWorkCandidate(items[j]);
+      if (!next) break;
+      const sameKey = next.key === first.key;
+      const sameRootWork =
+        first.prefix.length === 1 &&
+        next.movIdx === -1 &&
+        next.segs[0].toLowerCase() === first.prefix[0].toLowerCase();
+      if (!sameKey && !sameRootWork) break;
+      run.push(next);
+      j++;
+    }
+
+    if (run.length >= 2) {
+      const minLen = Math.min(...run.map((c) => c.segs.length));
+      let commonK = 1;
+      while (commonK < minLen - 1) {
+        const ref = run[0].segs[commonK].toLowerCase();
+        if (run.every((c) => c.segs[commonK].toLowerCase() === ref)) {
+          commonK++;
+        } else {
+          break;
+        }
+      }
+
+      const workTitle = cleanWorkTitle(run[0].segs.slice(0, commonK));
+      const firstSub = run[0].item.subtitle || "";
+      const sharedSubtitle =
+        firstSub && run.every((c) => (c.item.subtitle || "") === firstSub) ? firstSub : "";
+
+      const movements = run.map((c) => ({
+        item: c.item,
+        num: c.num,
+        movementTitle: c.segs.slice(commonK).join(": "),
+        subtitle: sharedSubtitle ? "" : c.item.subtitle || "",
+      }));
+
+      blocks.push({
+        type: "work",
+        workTitle,
+        subtitle: sharedSubtitle || `${movements.length} movements`,
+        movements,
+      });
+      workCount++;
+      groupedTrackCount += movements.length;
+      i = j;
+    } else {
+      blocks.push({ type: "item", item: items[i] });
+      i++;
+    }
+  }
+
+  return { blocks, workCount, groupedTrackCount };
 }
 
 export function createBrowseUI({ state, getActiveZone, openModal, closeModal, toast, onShowBrowseView }) {
@@ -252,6 +348,45 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
   }
 
+  /** Opens an item_key at `baseLevel`, automatically refreshing its key from `baseLevel` if Roon rotated keys. */
+  async function openItemAtLevel(item, baseLevel) {
+    try {
+      return await api.browse(browsePayload({ item_key: item.item_key }));
+    } catch (err) {
+      const idx = currentItems.indexOf(item);
+      if (idx < 0) throw err;
+      const reloaded = await api.browseLoad(
+        browsePayload({ level: baseLevel, offset: idx, count: 1 })
+      );
+      const fresh = reloaded.items?.[0];
+      if (!fresh?.item_key) throw err;
+      item.item_key = fresh.item_key;
+      return await api.browse(browsePayload({ item_key: fresh.item_key }));
+    }
+  }
+
+  /** Opens an action_list item, finds a matching action via `matcherFn`, executes it, and restores `baseLevel`. */
+  async function execItemAction(item, matcherFn, baseLevel) {
+    const res = await openItemAtLevel(item, baseLevel);
+    if (res.action === "message") {
+      return { executed: true, res };
+    }
+    if (res.action !== "list" || !res.list) {
+      return { executed: false, res };
+    }
+    const loaded = await api.browseLoad(
+      browsePayload({ level: res.list.level, offset: 0, count: 25 })
+    );
+    const actions = loaded.items || [];
+    const target = matcherFn(actions);
+    if (!target || !target.item_key) {
+      return { executed: false, actions, res };
+    }
+    const execRes = await api.browse(browsePayload({ item_key: target.item_key }));
+    await restoreBrowseLevel(baseLevel, execRes);
+    return { executed: true, target, res: execRes };
+  }
+
   /** Executes a 1-tap playback action ("play" or "queue") on an action_list item without leaving the page. */
   async function runQuickAction(item, intent, displayLabel) {
     if (!item?.item_key || isActionBusy || isNavigating) return;
@@ -261,47 +396,109 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
     isActionBusy = true;
     const baseLevel = currentList?.level ?? 0;
+    const matcher =
+      intent === "queue"
+        ? (actions) =>
+            actions.find((a) => /^queue$/i.test(a.title || "")) ||
+            actions.find((a) => /^add to queue$/i.test(a.title || "")) ||
+            actions.find((a) => /^add next$/i.test(a.title || ""))
+        : (actions) =>
+            actions.find((a) => /^play now$/i.test(a.title || "")) ||
+            actions.find((a) => /^play from here$/i.test(a.title || "")) ||
+            actions.find((a) => a.hint === "action");
     try {
-      const res = await api.browse(browsePayload({ item_key: item.item_key }));
-      if (res.action === "message") {
-        toast(res.message || "Done", Boolean(res.is_error));
-        return;
-      }
-      if (res.action !== "list" || !res.list) return;
-
-      const loaded = await api.browseLoad(
-        browsePayload({ level: res.list.level, offset: 0, count: 25 })
-      );
-      const actions = loaded.items || [];
-
-      let target = null;
-      if (intent === "queue") {
-        target =
-          actions.find((a) => /^queue$/i.test(a.title || "")) ||
-          actions.find((a) => /^add to queue$/i.test(a.title || "")) ||
-          actions.find((a) => /^add next$/i.test(a.title || ""));
-      } else {
-        target =
-          actions.find((a) => /^play now$/i.test(a.title || "")) ||
-          actions.find((a) => /^play from here$/i.test(a.title || "")) ||
-          actions.find((a) => a.hint === "action");
-      }
-
-      if (!target || !target.item_key) {
+      const result = await execItemAction(item, matcher, baseLevel);
+      if (!result.executed && result.actions && result.res?.list) {
         // Fallback: show Action Sheet if expected quick action isn't offered
         isActionBusy = false;
-        showActionSheetUI(displayLabel || item.title, item.subtitle, actions, baseLevel, res.list.level);
+        showActionSheetUI(
+          displayLabel || item.title,
+          item.subtitle,
+          result.actions,
+          baseLevel,
+          result.res.list.level
+        );
         return;
       }
+      if (!result.executed) return;
 
-      const execRes = await api.browse(browsePayload({ item_key: target.item_key }));
-      await restoreBrowseLevel(baseLevel, execRes);
-
-      if (execRes.action === "message" && execRes.message) {
+      const execRes = result.res;
+      if (execRes?.action === "message" && execRes.message) {
         toast(execRes.message, Boolean(execRes.is_error));
       } else {
         const cleanName = splitTrackNumber(displayLabel || item.title).cleanTitle;
         toast(intent === "queue" ? `Queued: ${cleanName}` : `Playing: ${cleanName}`);
+      }
+    } catch (err) {
+      await restoreBrowseLevel(baseLevel);
+      toast(err.message, true);
+    } finally {
+      isActionBusy = false;
+    }
+  }
+
+  /** Plays or queues all movements of a grouped classical work in order without leaving the page. */
+  async function runWorkAction(movements, intent, workTitle) {
+    if (!movements?.length || isActionBusy || isNavigating) return;
+    if (!getActiveZone()) {
+      toast("Select a playback zone first", true);
+      return;
+    }
+    isActionBusy = true;
+    const baseLevel = currentList?.level ?? 0;
+    const findPlayNow = (actions) =>
+      actions.find((a) => /^play now$/i.test(a.title || "")) ||
+      actions.find((a) => /^play from here$/i.test(a.title || "")) ||
+      actions.find((a) => a.hint === "action");
+    const findAddNext = (actions) =>
+      actions.find((a) => /^add next$/i.test(a.title || "")) ||
+      actions.find((a) => /^queue$/i.test(a.title || "")) ||
+      actions.find((a) => /^add to queue$/i.test(a.title || ""));
+    const findQueue = (actions) =>
+      actions.find((a) => /^queue$/i.test(a.title || "")) ||
+      actions.find((a) => /^add to queue$/i.test(a.title || "")) ||
+      actions.find((a) => /^add next$/i.test(a.title || ""));
+
+    try {
+      let completed = 0;
+      if (intent === "queue") {
+        for (let i = 0; i < movements.length; i++) {
+          const r = await execItemAction(movements[i].item, findQueue, baseLevel);
+          if (!r.executed && r.res?.list) {
+            await restoreBrowseLevel(baseLevel, r.res);
+          }
+          if (r.executed) completed++;
+        }
+        toast(
+          completed > 0
+            ? `Queued: ${workTitle} (${completed} movement${completed === 1 ? "" : "s"})`
+            : `Could not queue ${workTitle}`,
+          completed === 0
+        );
+      } else {
+        // Play movement 1 immediately, then insert remaining movements in reverse via Add Next so they play in order
+        const first = await execItemAction(movements[0].item, findPlayNow, baseLevel);
+        if (!first.executed && first.res?.list) {
+          await restoreBrowseLevel(baseLevel, first.res);
+        }
+        if (first.executed) completed++;
+
+        const playedFromHere = Boolean(first.target && /^play from here$/i.test(first.target.title || ""));
+        if (first.executed && !playedFromHere) {
+          for (let i = movements.length - 1; i >= 1; i--) {
+            const r = await execItemAction(movements[i].item, findAddNext, baseLevel);
+            if (!r.executed && r.res?.list) {
+              await restoreBrowseLevel(baseLevel, r.res);
+            }
+            if (r.executed) completed++;
+          }
+        }
+        toast(
+          completed > 0
+            ? `Playing: ${workTitle} (${completed} movement${completed === 1 ? "" : "s"})`
+            : `Could not play ${workTitle}`,
+          completed === 0
+        );
       }
     } catch (err) {
       await restoreBrowseLevel(baseLevel);
@@ -317,7 +514,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     isActionBusy = true;
     const baseLevel = currentList?.level ?? 0;
     try {
-      const res = await api.browse(browsePayload({ item_key: item.item_key }));
+      const res = await openItemAtLevel(item, baseLevel);
       if (res.action === "message") {
         toast(res.message || "Done", Boolean(res.is_error));
         return;
@@ -559,7 +756,12 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     );
     if (res.list) currentList = res.list;
     const incoming = res.items || [];
-    if (append && renderedWrap && incoming.length > 0) {
+    if (append && renderedShowHero && incoming.length > 0) {
+      // Re-group full album tracklist cleanly across page boundaries (e.g. large classical box sets)
+      currentItems = [...currentItems, ...incoming];
+      renderedCount = currentItems.length;
+      renderList();
+    } else if (append && renderedWrap && incoming.length > 0) {
       currentItems = [...currentItems, ...incoming];
       renderedCount = currentItems.length;
       appendItemsToDom(incoming);
@@ -573,6 +775,132 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       }
       renderList();
     }
+  }
+
+  function buildTrackRowElement(item, opts = {}) {
+    renderedRowCounter++;
+    const split = splitTrackNumber(item.title);
+    const num = opts.overrideNum !== undefined ? opts.overrideNum : split.num;
+    const displayTitle = opts.overrideTitle !== undefined ? opts.overrideTitle : split.cleanTitle;
+    const displaySub = opts.overrideSub !== undefined ? opts.overrideSub : item.subtitle || "";
+    const sheetSub = opts.sheetSub !== undefined ? opts.sheetSub : item.subtitle;
+
+    const row = document.createElement("div");
+    row.className = opts.isMovement ? "list-row track-row movement-row" : "list-row track-row";
+
+    const playBtn = document.createElement("button");
+    playBtn.className = "list-row-btn";
+    playBtn.title = `Play "${displayTitle}" now`;
+    playBtn.addEventListener("click", () => runQuickAction(item, "play", displayTitle));
+
+    if (item.image_key) {
+      const img = document.createElement("img");
+      img.className = "row-thumb";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.src = imageUrl(item.image_key, "thumb");
+      img.alt = "";
+      playBtn.appendChild(img);
+    } else if (renderedShowHero || num) {
+      const idxEl = document.createElement("span");
+      idxEl.className = "row-idx mono";
+      const numSpan = document.createElement("span");
+      numSpan.className = "row-idx-num";
+      numSpan.textContent = num || String(renderedRowCounter).padStart(2, "0");
+      const playHint = document.createElement("span");
+      playHint.className = "row-play-hint";
+      playHint.textContent = "▶";
+      idxEl.append(numSpan, playHint);
+      playBtn.appendChild(idxEl);
+    } else {
+      const glyph = document.createElement("span");
+      glyph.className = "row-glyph";
+      glyph.textContent = "▶";
+      playBtn.appendChild(glyph);
+    }
+
+    const main = document.createElement("div");
+    main.className = "row-main";
+    const t1 = document.createElement("div");
+    t1.className = "row-title";
+    t1.textContent = displayTitle;
+    main.appendChild(t1);
+    if (displaySub) {
+      const t2 = document.createElement("div");
+      t2.className = "row-sub";
+      t2.textContent = displaySub;
+      main.appendChild(t2);
+    }
+    playBtn.appendChild(main);
+
+    const moreBtn = document.createElement("button");
+    moreBtn.className = "row-more-btn";
+    moreBtn.title = "More playback options";
+    moreBtn.setAttribute("aria-label", `More options for ${displayTitle}`);
+    moreBtn.textContent = "•••";
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openActionSheet(item, displayTitle, sheetSub);
+    });
+
+    row.append(playBtn, moreBtn);
+    return row;
+  }
+
+  function buildWorkGroupElement(block) {
+    const group = document.createElement("section");
+    group.className = "work-group";
+
+    const header = document.createElement("div");
+    header.className = "work-header";
+
+    const meta = document.createElement("div");
+    meta.className = "work-header-meta";
+
+    const title = document.createElement("div");
+    title.className = "work-title";
+    title.textContent = block.workTitle;
+    meta.appendChild(title);
+
+    if (block.subtitle) {
+      const sub = document.createElement("div");
+      sub.className = "work-sub";
+      sub.textContent = block.subtitle;
+      meta.appendChild(sub);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "work-actions";
+
+    const playBtn = document.createElement("button");
+    playBtn.className = "btn btn-primary btn-sm";
+    playBtn.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Play Work</span>`;
+    playBtn.addEventListener("click", () => runWorkAction(block.movements, "play", block.workTitle));
+
+    const queueBtn = document.createElement("button");
+    queueBtn.className = "btn btn-outline btn-sm";
+    queueBtn.textContent = "+ Queue";
+    queueBtn.addEventListener("click", () => runWorkAction(block.movements, "queue", block.workTitle));
+
+    actions.append(playBtn, queueBtn);
+    header.append(meta, actions);
+    group.appendChild(header);
+
+    const table = document.createElement("div");
+    table.className = "browse-table";
+    for (const mov of block.movements) {
+      table.appendChild(
+        buildTrackRowElement(mov.item, {
+          isMovement: true,
+          overrideNum: mov.num,
+          overrideTitle: mov.movementTitle,
+          overrideSub: mov.subtitle,
+          sheetSub: mov.item.subtitle ? `${block.workTitle} · ${mov.item.subtitle}` : block.workTitle,
+        })
+      );
+    }
+    group.appendChild(table);
+    return group;
   }
 
   function buildItemElement(item) {
@@ -615,68 +943,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
 
     // Playable track / action_list row: 1-tap Play Now + dedicated ••• Action Sheet button
     if (item.hint === "action_list" && item.item_key) {
-      renderedRowCounter++;
-      const { num, cleanTitle } = splitTrackNumber(item.title);
-      const row = document.createElement("div");
-      row.className = "list-row track-row";
-
-      const playBtn = document.createElement("button");
-      playBtn.className = "list-row-btn";
-      playBtn.title = `Play "${cleanTitle}" now`;
-      playBtn.addEventListener("click", () => runQuickAction(item, "play", cleanTitle));
-
-      if (item.image_key) {
-        const img = document.createElement("img");
-        img.className = "row-thumb";
-        img.loading = "lazy";
-        img.decoding = "async";
-        img.src = imageUrl(item.image_key, "thumb");
-        img.alt = "";
-        playBtn.appendChild(img);
-      } else if (renderedShowHero || num) {
-        const idxEl = document.createElement("span");
-        idxEl.className = "row-idx mono";
-        const numSpan = document.createElement("span");
-        numSpan.className = "row-idx-num";
-        numSpan.textContent = num || String(renderedRowCounter).padStart(2, "0");
-        const playHint = document.createElement("span");
-        playHint.className = "row-play-hint";
-        playHint.textContent = "▶";
-        idxEl.append(numSpan, playHint);
-        playBtn.appendChild(idxEl);
-      } else {
-        const glyph = document.createElement("span");
-        glyph.className = "row-glyph";
-        glyph.textContent = "▶";
-        playBtn.appendChild(glyph);
-      }
-
-      const main = document.createElement("div");
-      main.className = "row-main";
-      const t1 = document.createElement("div");
-      t1.className = "row-title";
-      t1.textContent = cleanTitle;
-      main.appendChild(t1);
-      if (item.subtitle) {
-        const t2 = document.createElement("div");
-        t2.className = "row-sub";
-        t2.textContent = item.subtitle;
-        main.appendChild(t2);
-      }
-      playBtn.appendChild(main);
-
-      const moreBtn = document.createElement("button");
-      moreBtn.className = "row-more-btn";
-      moreBtn.title = "More playback options";
-      moreBtn.setAttribute("aria-label", `More options for ${cleanTitle}`);
-      moreBtn.textContent = "•••";
-      moreBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openActionSheet(item, cleanTitle, item.subtitle);
-      });
-
-      row.append(playBtn, moreBtn);
-      return row;
+      return buildTrackRowElement(item);
     }
 
     // Standard navigable list row or direct action row
@@ -772,6 +1039,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
 
     renderedShowHero = Boolean(list && (list.level ?? 0) > 0 && (list.image_key || primaryAction));
     const effectiveCount = Math.max(0, (list?.count ?? currentItems.length) - (primaryAction ? 1 : 0));
+    const classicalGroup = renderedShowHero ? groupClassicalTracks(displayItems) : null;
 
     titleEl.textContent =
       list?.subtitle && !renderedShowHero
@@ -802,7 +1070,23 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       kicker.className = "hero-kicker mono";
       if (primaryAction) {
         const noun = primaryAction.title.replace(/^play\s+/i, "").toUpperCase() || "COLLECTION";
-        kicker.textContent = `${noun} · ${effectiveCount} TRACK${effectiveCount === 1 ? "" : "S"}`;
+        if (classicalGroup && classicalGroup.workCount > 0) {
+          const allGrouped = classicalGroup.groupedTrackCount === displayItems.length;
+          const unit = allGrouped
+            ? `MOVEMENT${effectiveCount === 1 ? "" : "S"}`
+            : `TRACK${effectiveCount === 1 ? "" : "S"}`;
+          kicker.textContent = `${noun} · ${classicalGroup.workCount} WORK${
+            classicalGroup.workCount === 1 ? "" : "S"
+          } · ${effectiveCount} ${unit}`;
+        } else {
+          const unit =
+            noun === "COMPOSER"
+              ? `WORK${effectiveCount === 1 ? "" : "S"}`
+              : noun === "ARTIST"
+              ? `ALBUM${effectiveCount === 1 ? "" : "S"}`
+              : `TRACK${effectiveCount === 1 ? "" : "S"}`;
+          kicker.textContent = `${noun} · ${effectiveCount} ${unit}`;
+        }
       } else {
         kicker.textContent = `${effectiveCount} ITEM${effectiveCount === 1 ? "" : "S"}`;
       }
@@ -870,10 +1154,30 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     renderedUseGrid = canUseGrid && layoutMode === "auto";
 
     containerEl.innerHTML = "";
-    renderedWrap = document.createElement("div");
-    renderedWrap.className = renderedUseGrid ? "browse-grid" : "browse-table";
-    appendItemsToDom(displayItems);
-    containerEl.appendChild(renderedWrap);
+    if (classicalGroup && classicalGroup.workCount > 0 && !renderedUseGrid) {
+      renderedWrap = document.createElement("div");
+      renderedWrap.className = "browse-works";
+      let pendingTable = null;
+      for (const block of classicalGroup.blocks) {
+        if (block.type === "work") {
+          pendingTable = null;
+          renderedWrap.appendChild(buildWorkGroupElement(block));
+        } else {
+          if (!pendingTable) {
+            pendingTable = document.createElement("div");
+            pendingTable.className = "browse-table";
+            renderedWrap.appendChild(pendingTable);
+          }
+          pendingTable.appendChild(buildItemElement(block.item));
+        }
+      }
+      containerEl.appendChild(renderedWrap);
+    } else {
+      renderedWrap = document.createElement("div");
+      renderedWrap.className = renderedUseGrid ? "browse-grid" : "browse-table";
+      appendItemsToDom(displayItems);
+      containerEl.appendChild(renderedWrap);
+    }
     queueMicrotask(checkNearBottom);
   }
 

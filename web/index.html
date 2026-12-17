@@ -451,6 +451,21 @@
     </div>
   </div>
 
+  <!-- Playback Action Sheet (Play Now / Add Next / Queue / Start Radio) -->
+  <div id="modal-actions" class="modal modal-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="modal-actions-title">
+    <div class="modal-backdrop" data-close-action-sheet="true"></div>
+    <div class="modal-card modal-sm sheet-card">
+      <div class="modal-header">
+        <div class="sheet-head-meta">
+          <h3 id="modal-actions-title">Actions</h3>
+          <div id="modal-actions-sub" class="muted small"></div>
+        </div>
+        <button class="tool-btn" data-close-action-sheet="true" aria-label="Close">&times;</button>
+      </div>
+      <div id="modal-actions-list" class="modal-body action-sheet-list"></div>
+    </div>
+  </div>
+
   <!-- Toast Stack -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 

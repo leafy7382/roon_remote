@@ -4,6 +4,13 @@ const PAGE_SIZE = 72;
 const BULK_PAGE_SIZE = 500;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
+/** Strips redundant leading track numbers like "1. " or "03. " so our aligned index column doesn't double-number. */
+function splitTrackNumber(title) {
+  const m = String(title || "").match(/^(\d{1,3})\.\s+(.+)$/);
+  if (m) return { num: m[1].padStart(2, "0"), cleanTitle: m[2] };
+  return { num: null, cleanTitle: title || "" };
+}
+
 export function createBrowseUI({ state, getActiveZone, openModal, closeModal, toast, onShowBrowseView }) {
   const viewEl = document.getElementById("view-browse");
   const railNav = document.getElementById("hierarchy-nav");
@@ -32,14 +39,21 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   const promptInput = document.getElementById("prompt-input");
   const promptSubmitBtn = document.getElementById("prompt-submit-btn");
 
+  const actionSheetModal = document.getElementById("modal-actions");
+  const actionSheetTitle = document.getElementById("modal-actions-title");
+  const actionSheetSub = document.getElementById("modal-actions-sub");
+  const actionSheetList = document.getElementById("modal-actions-list");
+
   const sessionKey = `web-${Math.random().toString(36).slice(2, 10)}`;
   let currentHierarchy = "browse";
   let currentList = null;
   let currentItems = [];
   let isNavigating = false;
   let isLoadingMore = false;
+  let isActionBusy = false;
   let hasInitialized = false;
   let pendingPromptItem = null;
+  let activeActionSheet = null; // { baseLevel, pushedLevel, label }
   let layoutMode = localStorage.getItem("roon_browse_layout") || "auto";
 
   // Album sort & instant filter state
@@ -47,25 +61,8 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   let albumFilter = "";
   let allIndexLoaded = false;
   let allIndexLoading = false;
-  let processedItems = null; // non-null when client-side sorted/filtered over the full list
+  let processedItems = null;
   let renderedCount = 0;
-
-  function syncSortButtons() {
-    for (const btn of sortGroup.querySelectorAll(".sort-btn")) {
-      const kind = btn.dataset.sortKind;
-      const isTitle = kind === "title" && (albumSort === "title_asc" || albumSort === "title_desc");
-      const isArtist = kind === "artist" && (albumSort === "artist_asc" || albumSort === "artist_desc");
-      const isRand = kind === "random" && albumSort === "random";
-      btn.classList.toggle("active", isTitle || isArtist || isRand);
-      const dir = btn.querySelector(".sort-dir");
-      if (dir) {
-        if (isTitle) dir.textContent = albumSort === "title_asc" ? "↑" : "↓";
-        else if (isArtist) dir.textContent = albumSort === "artist_asc" ? "↑" : "↓";
-        else dir.textContent = "";
-      }
-    }
-  }
-  syncSortButtons();
 
   // Active render mode state for incremental infinite-scroll appends
   let renderedWrap = null;
@@ -85,6 +82,23 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   function needsFullIndex() {
     return isAlbumListView() && (albumSort !== "title_asc" || albumFilter.length > 0);
   }
+
+  function syncSortButtons() {
+    for (const btn of sortGroup.querySelectorAll(".sort-btn")) {
+      const kind = btn.dataset.sortKind;
+      const isTitle = kind === "title" && (albumSort === "title_asc" || albumSort === "title_desc");
+      const isArtist = kind === "artist" && (albumSort === "artist_asc" || albumSort === "artist_desc");
+      const isRand = kind === "random" && albumSort === "random";
+      btn.classList.toggle("active", isTitle || isArtist || isRand);
+      const dir = btn.querySelector(".sort-dir");
+      if (dir) {
+        if (isTitle) dir.textContent = albumSort === "title_asc" ? "↑" : "↓";
+        else if (isArtist) dir.textContent = albumSort === "artist_asc" ? "↑" : "↓";
+        else dir.textContent = "";
+      }
+    }
+  }
+  syncSortButtons();
 
   function syncLayoutButtons() {
     viewAutoBtn.classList.toggle("active", layoutMode === "auto");
@@ -143,7 +157,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   homeBtn.addEventListener("click", () => navigate({ pop_all: true }));
   refreshBtn.addEventListener("click", () => navigate({ refresh_list: true }));
 
-  // E-Ink book-style instant page turns (zero smooth-scroll ghosting)
+  // E-Ink book-style instant page turns
   document.getElementById("btn-eink-prev-page")?.addEventListener("click", () => {
     if (!viewEl) return;
     viewEl.scrollTop = Math.max(0, viewEl.scrollTop - Math.floor(viewEl.clientHeight * 0.85));
@@ -154,14 +168,25 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     checkNearBottom();
   });
 
-  // Seamless infinite scroll (passive scroll listener + IntersectionObserver, 700px preload margin)
+  // Action Sheet close handlers (always restore Roon browse stack level on cancel)
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-close-action-sheet]")) {
+      cancelActionSheet();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && activeActionSheet) {
+      cancelActionSheet();
+    }
+  });
+
+  // Seamless infinite scroll
   function checkNearBottom() {
     if (!viewEl || !hasMoreItems()) return;
     if (viewEl.scrollTop + viewEl.clientHeight >= viewEl.scrollHeight - 700) {
       maybeLoadMore();
     }
   }
-
   viewEl?.addEventListener("scroll", checkNearBottom, { passive: true });
 
   const observer = new IntersectionObserver(
@@ -176,9 +201,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
 
   function hasMoreItems() {
     if (state.connection?.status !== "connected") return false;
-    if (processedItems !== null) {
-      return renderedCount < processedItems.length;
-    }
+    if (processedItems !== null) return renderedCount < processedItems.length;
     const total = currentList?.count ?? 0;
     return currentItems.length > 0 && currentItems.length < total;
   }
@@ -210,6 +233,160 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       ...(zone ? { zone_or_output_id: zone.zone_id } : {}),
       ...extra,
     };
+  }
+
+  /** Safely restores Roon's server-side browse stack to `baseLevel` without touching UI state. */
+  async function restoreBrowseLevel(baseLevel, lastResp = null) {
+    try {
+      let curLevel = null;
+      if (lastResp?.action === "list" && lastResp.list?.level != null) {
+        curLevel = lastResp.list.level;
+      } else {
+        const probe = await api.browse(browsePayload({ refresh_list: true }));
+        curLevel = probe?.list?.level ?? baseLevel;
+      }
+      if (curLevel > baseLevel) {
+        await api.browse(browsePayload({ pop_levels: curLevel - baseLevel }));
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
+  /** Executes a 1-tap playback action ("play" or "queue") on an action_list item without leaving the page. */
+  async function runQuickAction(item, intent, displayLabel) {
+    if (!item?.item_key || isActionBusy || isNavigating) return;
+    if (!getActiveZone()) {
+      toast("Select a playback zone first", true);
+      return;
+    }
+    isActionBusy = true;
+    const baseLevel = currentList?.level ?? 0;
+    try {
+      const res = await api.browse(browsePayload({ item_key: item.item_key }));
+      if (res.action === "message") {
+        toast(res.message || "Done", Boolean(res.is_error));
+        return;
+      }
+      if (res.action !== "list" || !res.list) return;
+
+      const loaded = await api.browseLoad(
+        browsePayload({ level: res.list.level, offset: 0, count: 25 })
+      );
+      const actions = loaded.items || [];
+
+      let target = null;
+      if (intent === "queue") {
+        target =
+          actions.find((a) => /^queue$/i.test(a.title || "")) ||
+          actions.find((a) => /^add to queue$/i.test(a.title || "")) ||
+          actions.find((a) => /^add next$/i.test(a.title || ""));
+      } else {
+        target =
+          actions.find((a) => /^play now$/i.test(a.title || "")) ||
+          actions.find((a) => /^play from here$/i.test(a.title || "")) ||
+          actions.find((a) => a.hint === "action");
+      }
+
+      if (!target || !target.item_key) {
+        // Fallback: show Action Sheet if expected quick action isn't offered
+        isActionBusy = false;
+        showActionSheetUI(displayLabel || item.title, item.subtitle, actions, baseLevel, res.list.level);
+        return;
+      }
+
+      const execRes = await api.browse(browsePayload({ item_key: target.item_key }));
+      await restoreBrowseLevel(baseLevel, execRes);
+
+      if (execRes.action === "message" && execRes.message) {
+        toast(execRes.message, Boolean(execRes.is_error));
+      } else {
+        const cleanName = splitTrackNumber(displayLabel || item.title).cleanTitle;
+        toast(intent === "queue" ? `Queued: ${cleanName}` : `Playing: ${cleanName}`);
+      }
+    } catch (err) {
+      await restoreBrowseLevel(baseLevel);
+      toast(err.message, true);
+    } finally {
+      isActionBusy = false;
+    }
+  }
+
+  /** Opens the floating Action Sheet modal for any Roon action_list without navigating away. */
+  async function openActionSheet(item, overrideTitle = null, overrideSub = null) {
+    if (!item?.item_key || isActionBusy || isNavigating) return;
+    isActionBusy = true;
+    const baseLevel = currentList?.level ?? 0;
+    try {
+      const res = await api.browse(browsePayload({ item_key: item.item_key }));
+      if (res.action === "message") {
+        toast(res.message || "Done", Boolean(res.is_error));
+        return;
+      }
+      if (res.action !== "list" || !res.list) return;
+
+      const loaded = await api.browseLoad(
+        browsePayload({ level: res.list.level, offset: 0, count: 25 })
+      );
+      const title = overrideTitle || splitTrackNumber(item.title).cleanTitle;
+      const sub = overrideSub ?? item.subtitle ?? "";
+      showActionSheetUI(title, sub, loaded.items || [], baseLevel, res.list.level);
+    } catch (err) {
+      await restoreBrowseLevel(baseLevel);
+      toast(err.message, true);
+    } finally {
+      isActionBusy = false;
+    }
+  }
+
+  function showActionSheetUI(title, subtitle, actions, baseLevel, pushedLevel) {
+    activeActionSheet = { baseLevel, pushedLevel, label: title };
+    actionSheetTitle.textContent = title || "Actions";
+    actionSheetSub.textContent = subtitle || "";
+    actionSheetSub.classList.toggle("hidden", !subtitle);
+    actionSheetList.innerHTML = "";
+
+    for (const act of actions) {
+      if (!act.item_key) continue;
+      const btn = document.createElement("button");
+      const isPrimary = /^play now$/i.test(act.title || "");
+      btn.className = `btn action-sheet-btn ${isPrimary ? "btn-primary" : "btn-outline"}`;
+      btn.textContent = act.title;
+      btn.addEventListener("click", () => executeSheetAction(act));
+      actionSheetList.appendChild(btn);
+    }
+
+    actionSheetModal.classList.remove("hidden");
+  }
+
+  async function executeSheetAction(act) {
+    const ctx = activeActionSheet;
+    if (!ctx || isActionBusy) return;
+    activeActionSheet = null;
+    actionSheetModal.classList.add("hidden");
+    isActionBusy = true;
+    try {
+      const execRes = await api.browse(browsePayload({ item_key: act.item_key }));
+      await restoreBrowseLevel(ctx.baseLevel, execRes);
+      if (execRes.action === "message" && execRes.message) {
+        toast(execRes.message, Boolean(execRes.is_error));
+      } else {
+        toast(`${act.title}: ${ctx.label}`);
+      }
+    } catch (err) {
+      await restoreBrowseLevel(ctx.baseLevel);
+      toast(err.message, true);
+    } finally {
+      isActionBusy = false;
+    }
+  }
+
+  async function cancelActionSheet() {
+    const ctx = activeActionSheet;
+    if (!ctx) return;
+    activeActionSheet = null;
+    actionSheetModal.classList.add("hidden");
+    await restoreBrowseLevel(ctx.baseLevel);
   }
 
   searchForm.addEventListener("submit", async (e) => {
@@ -344,6 +521,10 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   async function navigate(opts = {}) {
     if (state.connection?.status !== "connected") return;
     if (isNavigating) return;
+    if (activeActionSheet) {
+      activeActionSheet = null;
+      actionSheetModal.classList.add("hidden");
+    }
     isNavigating = true;
     try {
       const res = await api.browse(browsePayload(opts));
@@ -426,31 +607,97 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
 
     const isHeader = item.hint === "header";
-    const row = document.createElement(isHeader ? "div" : "button");
-    row.className = "list-row" + (isHeader ? " header-row" : "");
-    if (!isHeader) {
-      renderedRowCounter++;
-      row.addEventListener("click", () => handleItemClick(item));
+    if (isHeader) {
+      const row = document.createElement("div");
+      row.className = "list-row header-row";
+      row.textContent = item.title;
+      return row;
+    }
 
-      if (renderedShowHero && !item.image_key) {
-        const idxEl = document.createElement("span");
-        idxEl.className = "row-idx mono";
-        idxEl.textContent = String(renderedRowCounter).padStart(2, "0");
-        row.appendChild(idxEl);
-      } else if (item.image_key) {
+    // Playable track / action_list row: 1-tap Play Now + dedicated ••• Action Sheet button
+    if (item.hint === "action_list" && item.item_key) {
+      renderedRowCounter++;
+      const { num, cleanTitle } = splitTrackNumber(item.title);
+      const row = document.createElement("div");
+      row.className = "list-row track-row";
+
+      const playBtn = document.createElement("button");
+      playBtn.className = "list-row-btn";
+      playBtn.title = `Play "${cleanTitle}" now`;
+      playBtn.addEventListener("click", () => runQuickAction(item, "play", cleanTitle));
+
+      if (item.image_key) {
         const img = document.createElement("img");
         img.className = "row-thumb";
         img.loading = "lazy";
         img.decoding = "async";
         img.src = imageUrl(item.image_key, "thumb");
         img.alt = "";
-        row.appendChild(img);
+        playBtn.appendChild(img);
+      } else if (renderedShowHero || num) {
+        const idxEl = document.createElement("span");
+        idxEl.className = "row-idx mono";
+        const numSpan = document.createElement("span");
+        numSpan.className = "row-idx-num";
+        numSpan.textContent = num || String(renderedRowCounter).padStart(2, "0");
+        const playHint = document.createElement("span");
+        playHint.className = "row-play-hint";
+        playHint.textContent = "▶";
+        idxEl.append(numSpan, playHint);
+        playBtn.appendChild(idxEl);
       } else {
         const glyph = document.createElement("span");
         glyph.className = "row-glyph";
-        glyph.textContent = item.hint === "action" ? "▶" : item.input_prompt ? "⌕" : "—";
-        row.appendChild(glyph);
+        glyph.textContent = "▶";
+        playBtn.appendChild(glyph);
       }
+
+      const main = document.createElement("div");
+      main.className = "row-main";
+      const t1 = document.createElement("div");
+      t1.className = "row-title";
+      t1.textContent = cleanTitle;
+      main.appendChild(t1);
+      if (item.subtitle) {
+        const t2 = document.createElement("div");
+        t2.className = "row-sub";
+        t2.textContent = item.subtitle;
+        main.appendChild(t2);
+      }
+      playBtn.appendChild(main);
+
+      const moreBtn = document.createElement("button");
+      moreBtn.className = "row-more-btn";
+      moreBtn.title = "More playback options";
+      moreBtn.setAttribute("aria-label", `More options for ${cleanTitle}`);
+      moreBtn.textContent = "•••";
+      moreBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openActionSheet(item, cleanTitle, item.subtitle);
+      });
+
+      row.append(playBtn, moreBtn);
+      return row;
+    }
+
+    // Standard navigable list row or direct action row
+    const row = document.createElement("button");
+    row.className = "list-row";
+    row.addEventListener("click", () => handleItemClick(item));
+
+    if (item.image_key) {
+      const img = document.createElement("img");
+      img.className = "row-thumb";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.src = imageUrl(item.image_key, "thumb");
+      img.alt = "";
+      row.appendChild(img);
+    } else {
+      const glyph = document.createElement("span");
+      glyph.className = "row-glyph";
+      glyph.textContent = item.hint === "action" ? "▶" : item.input_prompt ? "⌕" : "—";
+      row.appendChild(glyph);
     }
 
     const main = document.createElement("div");
@@ -467,12 +714,10 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
     row.appendChild(main);
 
-    if (!isHeader) {
-      const end = document.createElement("span");
-      end.className = "row-end mono";
-      end.textContent = item.hint === "action" ? "PLAY" : item.hint === "action_list" ? "•••" : "→";
-      row.appendChild(end);
-    }
+    const end = document.createElement("span");
+    end.className = "row-end mono";
+    end.textContent = item.hint === "action" ? "PLAY" : "→";
+    row.appendChild(end);
     return row;
   }
 
@@ -500,10 +745,6 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
 
     const list = currentList;
-    titleEl.textContent =
-      list?.subtitle && !(list.image_key && (list.level ?? 0) > 0)
-        ? `${list.title} — ${list.subtitle}`
-        : list?.title || "Explore";
     const showAlbumsBar = isAlbumListView();
     subbarEl.classList.toggle("hidden", !showAlbumsBar);
     if (showAlbumsBar) {
@@ -512,48 +753,65 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
 
     const activeSource = processedItems !== null ? processedItems : currentItems;
-    countEl.textContent =
-      processedItems !== null && albumFilter
-        ? `${processedItems.length} / ${list?.count ?? currentItems.length}`
-        : list && list.count > 0
-        ? `${list.count}`
-        : "";
-    backBtn.disabled = !list || (list.level ?? 0) === 0;
-
     let displayItems = processedItems !== null ? activeSource.slice(0, PAGE_SIZE) : activeSource;
     renderedCount = displayItems.length;
 
-    renderedShowHero = Boolean(list && list.image_key && (list.level ?? 0) > 0);
-    if (renderedShowHero) {
-      let primaryAction = null;
-      if (
-        displayItems.length > 0 &&
-        displayItems[0].item_key &&
-        !displayItems[0].image_key &&
-        /^play\b/i.test(displayItems[0].title || "")
-      ) {
-        primaryAction = displayItems[0];
-        displayItems = displayItems.slice(1);
-      }
+    // Detect leading "Play Album" / "Play Playlist" / "Play Artist" action_list item
+    let primaryAction = null;
+    if (
+      (list?.level ?? 0) > 0 &&
+      displayItems.length > 0 &&
+      displayItems[0].item_key &&
+      displayItems[0].hint === "action_list" &&
+      !displayItems[0].image_key &&
+      /^play\b/i.test(displayItems[0].title || "")
+    ) {
+      primaryAction = displayItems[0];
+      displayItems = displayItems.slice(1);
+    }
 
+    renderedShowHero = Boolean(list && (list.level ?? 0) > 0 && (list.image_key || primaryAction));
+    const effectiveCount = Math.max(0, (list?.count ?? currentItems.length) - (primaryAction ? 1 : 0));
+
+    titleEl.textContent =
+      list?.subtitle && !renderedShowHero
+        ? `${list.title} — ${list.subtitle}`
+        : list?.title || "Explore";
+    countEl.textContent =
+      processedItems !== null && albumFilter
+        ? `${processedItems.length} / ${list?.count ?? currentItems.length}`
+        : effectiveCount > 0
+        ? `${effectiveCount}`
+        : "";
+    backBtn.disabled = !list || (list.level ?? 0) === 0;
+
+    if (renderedShowHero) {
       heroEl.innerHTML = "";
-      const img = document.createElement("img");
-      img.className = "hero-art";
-      img.src = imageUrl(list.image_key, "thumb");
-      img.alt = list.title || "";
+      if (list.image_key) {
+        const img = document.createElement("img");
+        img.className = "hero-art";
+        img.src = imageUrl(list.image_key, "thumb");
+        img.alt = list.title || "";
+        heroEl.appendChild(img);
+      }
 
       const meta = document.createElement("div");
       meta.className = "hero-meta";
 
       const kicker = document.createElement("div");
       kicker.className = "hero-kicker mono";
-      kicker.textContent = list.hint === "action_list" ? "ACTIONS" : `${list.count} ITEM${list.count === 1 ? "" : "S"}`;
+      if (primaryAction) {
+        const noun = primaryAction.title.replace(/^play\s+/i, "").toUpperCase() || "COLLECTION";
+        kicker.textContent = `${noun} · ${effectiveCount} TRACK${effectiveCount === 1 ? "" : "S"}`;
+      } else {
+        kicker.textContent = `${effectiveCount} ITEM${effectiveCount === 1 ? "" : "S"}`;
+      }
 
       const h1 = document.createElement("h1");
       h1.className = "hero-title";
       h1.textContent = list.title || "";
-
       meta.append(kicker, h1);
+
       if (list.subtitle) {
         const sub = document.createElement("div");
         sub.className = "hero-sub";
@@ -564,16 +822,29 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       if (primaryAction) {
         const actions = document.createElement("div");
         actions.className = "hero-actions";
-        const playBtn = document.createElement("button");
-        playBtn.className = "btn btn-primary";
-        playBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span></span>`;
-        playBtn.querySelector("span").textContent = primaryAction.title;
-        playBtn.addEventListener("click", () => handleItemClick(primaryAction));
-        actions.appendChild(playBtn);
+
+        const playNowBtn = document.createElement("button");
+        playNowBtn.className = "btn btn-primary";
+        playNowBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Play Now</span>`;
+        playNowBtn.addEventListener("click", () => runQuickAction(primaryAction, "play", list.title));
+
+        const queueBtn = document.createElement("button");
+        queueBtn.className = "btn btn-outline";
+        queueBtn.textContent = "+ Queue";
+        queueBtn.addEventListener("click", () => runQuickAction(primaryAction, "queue", list.title));
+
+        const moreBtn = document.createElement("button");
+        moreBtn.className = "btn btn-outline";
+        moreBtn.title = "More playback options";
+        moreBtn.setAttribute("aria-label", "More playback options");
+        moreBtn.textContent = "•••";
+        moreBtn.addEventListener("click", () => openActionSheet(primaryAction, list.title, list.subtitle));
+
+        actions.append(playNowBtn, queueBtn, moreBtn);
         meta.appendChild(actions);
       }
 
-      heroEl.append(img, meta);
+      heroEl.appendChild(meta);
       heroEl.classList.remove("hidden");
     } else {
       heroEl.classList.add("hidden");
@@ -614,6 +885,10 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       promptSubmitBtn.textContent = item.input_prompt.action || "Submit";
       openModal("modal-prompt");
       setTimeout(() => promptInput.focus(), 30);
+      return;
+    }
+    if (item.hint === "action_list") {
+      openActionSheet(item);
       return;
     }
     navigate({ item_key: item.item_key });

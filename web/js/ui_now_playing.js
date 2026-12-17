@@ -1,4 +1,4 @@
-import { api, createOutputSliderRow, formatTime, formatVolume, imageUrl } from "./api.js?v=2";
+import { api, createOutputSliderRow, formatTime, formatVolume, imageUrl, isEinkTheme, stepOutputVolume } from "./api.js?v=2";
 
 export function createNowPlayingUI({ state, getActiveZone, toast, openModal, selectZone }) {
   // Dock elements
@@ -38,11 +38,13 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
   let isDraggingSeek = false;
   let draggingOutputId = null;
   let lastArtKey = "__init__";
+  let lastEinkSeekPaint = 0;
   let volThrottle = null;
 
   // Stage open / close
   function openStage() {
     stageOverlay.classList.remove("hidden");
+    lastEinkSeekPaint = 0;
     render();
   }
   function closeStage() {
@@ -132,17 +134,27 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
     document.getElementById(`${prefix}-btn-loop`)?.addEventListener("click", () => toggleSetting("loop"));
     document.getElementById(`${prefix}-btn-radio`)?.addEventListener("click", () => toggleSetting("radio"));
   }
+  document.getElementById("stage-btn-back15")?.addEventListener("click", () => {
+    const z = getActiveZone();
+    if (z?.is_seek_allowed) api.seek(z.zone_id, -15, "relative").catch((e) => toast(e.message, true));
+  });
+  document.getElementById("stage-btn-fwd15")?.addEventListener("click", () => {
+    const z = getActiveZone();
+    if (z?.is_seek_allowed) api.seek(z.zone_id, 15, "relative").catch((e) => toast(e.message, true));
+  });
 
   function renderInlineVolume(zone) {
     const primary = zone?.outputs?.[0];
     if (!primary || !primary.volume || primary.volume.type === "incremental") {
       dockInlineVol.innerHTML = "";
-      dockInlineVol.dataset.outId = "";
+      dockInlineVol.dataset.outKey = "";
       return;
     }
 
-    if (dockInlineVol.dataset.outId !== primary.output_id) {
-      dockInlineVol.dataset.outId = primary.output_id;
+    const eink = isEinkTheme();
+    const outKey = `${primary.output_id}|${eink ? "eink" : "std"}`;
+    if (dockInlineVol.dataset.outKey !== outKey) {
+      dockInlineVol.dataset.outKey = outKey;
       dockInlineVol.innerHTML = "";
 
       const muteBtn = document.createElement("button");
@@ -154,31 +166,50 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
         if (cur?.volume) api.mute(cur.output_id, !cur.volume.is_muted).catch((e) => toast(e.message, true));
       });
 
-      const slider = document.createElement("input");
-      slider.type = "range";
-      slider.className = "vol-slider";
-
       const readout = document.createElement("span");
       readout.className = "vol-num mono";
 
-      slider.addEventListener("pointerdown", () => { draggingOutputId = primary.output_id; });
-      slider.addEventListener("pointerup", () => { draggingOutputId = null; });
-      slider.addEventListener("blur", () => { draggingOutputId = null; });
-      slider.addEventListener("input", () => {
-        const v = Number(slider.value);
-        readout.textContent = formatVolume(v, primary.volume.type);
-        clearTimeout(volThrottle);
-        volThrottle = setTimeout(() => {
-          api.volume(primary.output_id, v, "absolute").catch((e) => toast(e.message, true));
-        }, 55);
-      });
-      slider.addEventListener("change", () => {
-        draggingOutputId = null;
-        clearTimeout(volThrottle);
-        api.volume(primary.output_id, Number(slider.value), "absolute").catch((e) => toast(e.message, true));
-      });
+      if (eink) {
+        const dn = document.createElement("button");
+        dn.className = "vol-step-btn";
+        dn.textContent = "−";
+        dn.title = "Volume down";
+        dn.addEventListener("click", () => {
+          const cur = getActiveZone()?.outputs?.find((o) => o.output_id === primary.output_id);
+          if (cur) stepOutputVolume(cur, -1, toast);
+        });
+        const up = document.createElement("button");
+        up.className = "vol-step-btn";
+        up.textContent = "+";
+        up.title = "Volume up";
+        up.addEventListener("click", () => {
+          const cur = getActiveZone()?.outputs?.find((o) => o.output_id === primary.output_id);
+          if (cur) stepOutputVolume(cur, 1, toast);
+        });
+        dockInlineVol.append(muteBtn, dn, readout, up);
+      } else {
+        const slider = document.createElement("input");
+        slider.type = "range";
+        slider.className = "vol-slider";
 
-      dockInlineVol.append(muteBtn, slider, readout);
+        slider.addEventListener("pointerdown", () => { draggingOutputId = primary.output_id; });
+        slider.addEventListener("pointerup", () => { draggingOutputId = null; });
+        slider.addEventListener("blur", () => { draggingOutputId = null; });
+        slider.addEventListener("input", () => {
+          const v = Number(slider.value);
+          readout.textContent = formatVolume(v, primary.volume.type);
+          clearTimeout(volThrottle);
+          volThrottle = setTimeout(() => {
+            api.volume(primary.output_id, v, "absolute").catch((e) => toast(e.message, true));
+          }, 55);
+        });
+        slider.addEventListener("change", () => {
+          draggingOutputId = null;
+          clearTimeout(volThrottle);
+          api.volume(primary.output_id, Number(slider.value), "absolute").catch((e) => toast(e.message, true));
+        });
+        dockInlineVol.append(muteBtn, slider, readout);
+      }
     }
 
     const slider = dockInlineVol.querySelector(".vol-slider");
@@ -286,7 +317,14 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
     }
   }
 
-  function updateSeekOnly(zone) {
+  function updateSeekOnly(zone, force = false) {
+    // On E-Ink displays, throttle 1 Hz live seek ticks to every 15s to avoid constant flashes/ghosting
+    if (!force && isEinkTheme() && !isDraggingSeek) {
+      const now = Date.now();
+      if (now - lastEinkSeekPaint < 15000) return;
+      lastEinkSeekPaint = now;
+    }
+
     const np = zone?.now_playing;
     const len = np?.length ?? 0;
     const pos = np?.seek_position ?? 0;
@@ -350,7 +388,7 @@ export function createNowPlayingUI({ state, getActiveZone, toast, openModal, sel
       }
     }
 
-    updateSeekOnly(zone);
+    updateSeekOnly(zone, true);
 
     const playSvg = isPlaying
       ? `<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>`

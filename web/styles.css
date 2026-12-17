@@ -51,6 +51,204 @@
   --backdrop: rgba(17, 17, 17, 0.42);
 }
 
+/* ============================================================================
+   E-Ink Grayscale Theme (Optimized for Onyx Boox 10.2" Gen 2 Carta Display)
+   - Pure #fff/#000 contrast, crisp 1.5px borders, zero shadows/gradients
+   - Zero animations/transitions to prevent ghosting and unnecessary flashes
+   - Contrast-tuned monochrome artwork + tactile step & page-turn controls
+   ============================================================================ */
+
+[data-theme="eink"] {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-elev: #ffffff;
+  --hover: #ececec;
+  --active-bg: #000000;
+  --line: #000000;
+  --line-strong: #000000;
+  --cover-ring: #000000;
+  --ink: #000000;
+  --ink-2: #1f1f1f;
+  --ink-3: #3b3b3b;
+  --accent: #000000;
+  --accent-soft: #eaeaea;
+  --btn-primary-bg: #000000;
+  --btn-primary-ink: #ffffff;
+  --ok: #000000;
+  --warn: #000000;
+  --danger: #000000;
+  --shadow: none;
+  --art-shadow: none;
+  --backdrop: rgba(255, 255, 255, 0.9);
+}
+
+.eink-only,
+.eink-pager {
+  display: none !important;
+}
+
+[data-theme="eink"] .eink-only {
+  display: inline-flex !important;
+}
+
+[data-theme="eink"],
+[data-theme="eink"] * {
+  animation: none !important;
+  transition: none !important;
+}
+
+[data-theme="eink"] body {
+  font-size: 14.5px;
+}
+
+/* Pure crisp grayscale covers with contrast boost for 16-level Carta */
+[data-theme="eink"] .cover-img,
+[data-theme="eink"] .hero-art,
+[data-theme="eink"] .row-thumb,
+[data-theme="eink"] .dock-art-wrap img,
+[data-theme="eink"] .stage-art-frame img {
+  filter: grayscale(100%) contrast(1.14);
+}
+
+[data-theme="eink"] .cover-tile:hover .cover-img {
+  transform: none;
+}
+
+[data-theme="eink"] .cover-img-wrap,
+[data-theme="eink"] .hero-art,
+[data-theme="eink"] .row-thumb,
+[data-theme="eink"] .dock-art-wrap,
+[data-theme="eink"] .stage-art-frame {
+  box-shadow: none;
+  border: 1.5px solid #000;
+}
+
+/* Inverted crisp black active states (readable instantly on e-ink) */
+[data-theme="eink"] .rail-item.active,
+[data-theme="eink"] .rail-zone-btn.active,
+[data-theme="eink"] .sort-btn.active,
+[data-theme="eink"] .seg-btn.active,
+[data-theme="eink"] .tool-btn.active,
+[data-theme="eink"] .mobile-nav-btn.active {
+  background: #000000;
+  color: #ffffff;
+}
+
+[data-theme="eink"] .rail-zone-btn.active .rail-zone-name,
+[data-theme="eink"] .rail-zone-btn.active .rail-zone-sub,
+[data-theme="eink"] .sort-btn.active .sort-dir {
+  color: #ffffff;
+}
+
+[data-theme="eink"] .rail-zone-btn.active .eq-bars i {
+  background: #ffffff;
+}
+
+[data-theme="eink"] .queue-row.is-first {
+  background: #ffffff;
+  border: 2px solid #000000;
+}
+
+[data-theme="eink"] .queue-row.is-first .row-title {
+  color: #000000;
+  font-weight: 700;
+}
+
+[data-theme="eink"] .t-btn.active {
+  background: #000000;
+  color: #ffffff;
+}
+
+[data-theme="eink"] .stage-ambient {
+  display: none;
+}
+
+[data-theme="eink"] .rail,
+[data-theme="eink"] .canvas-topbar,
+[data-theme="eink"] .dock,
+[data-theme="eink"] .queue-drawer.open,
+[data-theme="eink"] .modal-card,
+[data-theme="eink"] .popover,
+[data-theme="eink"] .zone-card {
+  border-color: #000000;
+}
+
+[data-theme="eink"] .modal-card,
+[data-theme="eink"] .popover {
+  border-width: 2px;
+}
+
+[data-theme="eink"] .scrubber-track {
+  height: 4px;
+  background: #ffffff;
+  border-top: 1px solid #000000;
+  border-bottom: 1px solid #000000;
+}
+
+[data-theme="eink"] .stage-track {
+  height: 8px;
+  border: 1.5px solid #000000;
+}
+
+[data-theme="eink"] .tool-btn,
+[data-theme="eink"] .t-btn {
+  min-width: 38px;
+  min-height: 38px;
+  border: 1px solid #000000;
+  border-radius: 5px;
+}
+
+[data-theme="eink"] .t-play-btn {
+  border: 2px solid #000000;
+}
+
+[data-theme="eink"] .rail-item,
+[data-theme="eink"] .rail-zone-btn,
+[data-theme="eink"] .list-row {
+  min-height: 44px;
+}
+
+[data-theme="eink"] .dock {
+  height: 90px;
+}
+
+[data-theme="eink"] .vol-step-btn {
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
+  border: 1.5px solid #000000;
+  background: #ffffff;
+  color: #000000;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+[data-theme="eink"] .vol-num {
+  text-align: center;
+  color: #000000;
+  font-weight: 650;
+}
+
+/* Book-style flush page-turn bar at bottom of Browse canvas in E-Ink mode */
+[data-theme="eink"] .eink-pager {
+  display: flex !important;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 8px 22px;
+  background: #ffffff;
+  border-top: 1.5px solid #000000;
+}
+
+.eink-page-btn {
+  min-height: 40px;
+  padding: 0 16px;
+  font-weight: 650;
+  border-width: 1.5px;
+}
+
 * {
   box-sizing: border-box;
 }

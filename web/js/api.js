@@ -42,6 +42,24 @@ export function formatVolume(value, type) {
 
 let sharedVolTimer = null;
 
+export function isEinkTheme() {
+  return document.documentElement.getAttribute("data-theme") === "eink";
+}
+
+export function stepOutputVolume(out, dir, toast) {
+  if (!out?.volume) return;
+  if (out.volume.type === "incremental") {
+    api.volume(out.output_id, dir, "relative_step").catch((e) => toast(e.message, true));
+    return;
+  }
+  const step = out.volume.type === "db" ? (out.volume.step || 1) : Math.max(out.volume.step || 1, 2);
+  const cur = out.volume.value ?? 0;
+  const min = out.volume.min ?? 0;
+  const max = out.volume.max ?? 100;
+  const next = Math.min(max, Math.max(min, cur + dir * step));
+  api.volume(out.output_id, next, "absolute").catch((e) => toast(e.message, true));
+}
+
 /** Shared output volume/mute row used by the mixer popover, stage overlay, and zones grid. */
 export function createOutputSliderRow(out, toast, { showMute = true } = {}) {
   const row = document.createElement("div");
@@ -66,14 +84,22 @@ export function createOutputSliderRow(out, toast, { showMute = true } = {}) {
   const ctrl = document.createElement("div");
   ctrl.className = "mixer-row-ctrl";
 
-  if (out.volume.type === "incremental") {
-    for (const [label, step] of [["−", -1], ["+", 1]]) {
-      const btn = document.createElement("button");
-      btn.className = "btn btn-outline btn-sm";
-      btn.textContent = label;
-      btn.addEventListener("click", () =>
-        api.volume(out.output_id, step, "relative_step").catch((e) => toast(e.message, true))
+  if (out.volume.type === "incremental" || isEinkTheme()) {
+    if (showMute && out.volume.type !== "incremental") {
+      const muteBtn = document.createElement("button");
+      muteBtn.className = "tool-btn" + (out.volume.is_muted ? " active" : "");
+      muteBtn.title = "Mute / Unmute";
+      muteBtn.innerHTML = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`;
+      muteBtn.addEventListener("click", () =>
+        api.mute(out.output_id, !out.volume.is_muted).catch((e) => toast(e.message, true))
       );
+      ctrl.appendChild(muteBtn);
+    }
+    for (const [label, dir] of [["−", -1], ["+", 1]]) {
+      const btn = document.createElement("button");
+      btn.className = isEinkTheme() ? "vol-step-btn" : "btn btn-outline btn-sm";
+      btn.textContent = label;
+      btn.addEventListener("click", () => stepOutputVolume(out, dir, toast));
       ctrl.appendChild(btn);
     }
   } else {

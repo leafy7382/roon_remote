@@ -24,25 +24,43 @@ function getActiveZone() {
   return state.zones.find((z) => z.state === "playing") || state.zones[0];
 }
 
-// Theme management (Light / Dark)
+// Theme management (Dark -> Light -> E-Ink)
+const THEMES = ["dark", "light", "eink"];
 const themeIcon = document.getElementById("theme-icon");
 const metaTheme = document.getElementById("meta-theme-color");
 
-function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  localStorage.setItem("roon_theme", theme);
-  if (metaTheme) metaTheme.setAttribute("content", theme === "light" ? "#f6f6f3" : "#0c0c0d");
+let uiReady = false;
+
+function applyTheme(theme, notify = false) {
+  const valid = THEMES.includes(theme) ? theme : "dark";
+  document.documentElement.setAttribute("data-theme", valid);
+  localStorage.setItem("roon_theme", valid);
+  if (metaTheme) {
+    metaTheme.setAttribute("content", valid === "dark" ? "#0c0c0d" : valid === "eink" ? "#ffffff" : "#f6f6f3");
+  }
   if (themeIcon) {
-    themeIcon.innerHTML =
-      theme === "dark"
-        ? `<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/>`
-        : `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`;
+    if (valid === "dark") {
+      themeIcon.innerHTML = `<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/>`;
+    } else if (valid === "light") {
+      themeIcon.innerHTML = `<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>`;
+    } else {
+      themeIcon.innerHTML = `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`;
+    }
+  }
+  if (uiReady) {
+    nowPlayingUI.render();
+    zonesUI.render();
+  }
+  if (notify) {
+    const names = { dark: "Dark", light: "Light", eink: "E-Ink Grayscale" };
+    toast(`Theme: ${names[valid]}`);
   }
 }
 
 function toggleTheme() {
   const cur = document.documentElement.getAttribute("data-theme") || "dark";
-  applyTheme(cur === "dark" ? "light" : "dark");
+  const next = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
+  applyTheme(next, true);
 }
 
 applyTheme(document.documentElement.getAttribute("data-theme") || "dark");
@@ -137,6 +155,7 @@ const browseUI = createBrowseUI({
   toast,
   onShowBrowseView: () => showCanvasView("browse"),
 });
+uiReady = true;
 
 document.getElementById("btn-rail-search")?.addEventListener("click", () => browseUI.focusSearch());
 

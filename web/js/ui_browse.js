@@ -143,6 +143,17 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   homeBtn.addEventListener("click", () => navigate({ pop_all: true }));
   refreshBtn.addEventListener("click", () => navigate({ refresh_list: true }));
 
+  // E-Ink book-style instant page turns (zero smooth-scroll ghosting)
+  document.getElementById("btn-eink-prev-page")?.addEventListener("click", () => {
+    if (!viewEl) return;
+    viewEl.scrollTop = Math.max(0, viewEl.scrollTop - Math.floor(viewEl.clientHeight * 0.85));
+  });
+  document.getElementById("btn-eink-next-page")?.addEventListener("click", () => {
+    if (!viewEl) return;
+    viewEl.scrollTop += Math.floor(viewEl.clientHeight * 0.85);
+    checkNearBottom();
+  });
+
   // Seamless infinite scroll (passive scroll listener + IntersectionObserver, 700px preload margin)
   function checkNearBottom() {
     if (!viewEl || !hasMoreItems()) return;

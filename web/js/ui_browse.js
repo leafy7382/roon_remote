@@ -147,6 +147,21 @@ function groupClassicalTracks(items) {
   return { blocks, workCount, groupedTrackCount, standaloneTrackCount };
 }
 
+function stableRandomRank(item, seed) {
+  const key = `${item.image_key || ""}\0${item.title || ""}\0${item.subtitle || ""}`;
+  let h = (2166136261 ^ seed) >>> 0;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
 export function createBrowseUI({ state, getActiveZone, openModal, closeModal, toast, onShowBrowseView }) {
   const viewEl = document.getElementById("view-browse");
   const railNav = document.getElementById("hierarchy-nav");
@@ -194,6 +209,11 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
 
   // Album sort & instant filter state
   let albumSort = localStorage.getItem("roon_album_sort") || "title_asc";
+  let randomSeed = Number(localStorage.getItem("roon_album_random_seed"));
+  if (!Number.isFinite(randomSeed) || randomSeed <= 0) {
+    randomSeed = ((Math.random() * 0xffffffff) >>> 0) || 1;
+    localStorage.setItem("roon_album_random_seed", String(randomSeed));
+  }
   let albumFilter = "";
   let allIndexLoaded = false;
   let allIndexLoading = false;
@@ -256,13 +276,17 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     renderList();
   });
 
-  // Sort & filter controls (clicking Random always reshuffles; clicking Title/Artist flips direction)
+  // Sort & filter controls (clicking Random reshuffles via a new seed; navigation preserves the current seed)
   sortGroup.addEventListener("click", async (e) => {
     const btn = e.target.closest(".sort-btn[data-sort-kind]");
     if (!btn) return;
     const kind = btn.dataset.sortKind;
     if (kind === "random") {
       albumSort = "random";
+      let nextSeed = ((Math.random() * 0xffffffff) >>> 0) || 1;
+      if (nextSeed === randomSeed) nextSeed = ((nextSeed + 1) >>> 0) || 1;
+      randomSeed = nextSeed;
+      localStorage.setItem("roon_album_random_seed", String(randomSeed));
     } else if (kind === "title") {
       albumSort = albumSort === "title_asc" ? "title_desc" : "title_asc";
     } else if (kind === "artist") {
@@ -713,12 +737,14 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
             collator.compare(a.title || "", b.title || "")
         );
         break;
-      case "random":
-        for (let i = out.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [out[i], out[j]] = [out[j], out[i]];
-        }
+      case "random": {
+        const ranks = new Map();
+        for (const it of out) ranks.set(it, stableRandomRank(it, randomSeed));
+        out.sort(
+          (a, b) => (ranks.get(a) - ranks.get(b)) || collator.compare(a.title || "", b.title || "")
+        );
         break;
+      }
       default:
         break;
     }

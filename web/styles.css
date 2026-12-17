@@ -676,21 +676,41 @@ code {
   gap: 8px;
 }
 
-.sort-select {
+.sort-segmented {
   height: 31px;
-  padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  outline: none;
 }
-.sort-select:hover,
-.sort-select:focus {
-  border-color: var(--line-strong);
+
+.sort-btn {
+  border: none;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  padding: 0 11px;
+  height: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 0.1s, color 0.1s;
+}
+.sort-btn:last-child {
+  border-right: none;
+}
+.sort-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sort-btn.active {
+  background: var(--active-bg);
+  color: var(--ink);
+  font-weight: 600;
+}
+.sort-dir {
+  font-size: 11px;
+  color: var(--accent);
 }
 
 /* ============================================================================

@@ -19,8 +19,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   const subbarEl = document.getElementById("browse-subbar");
   const filterInput = document.getElementById("album-filter-input");
   const filterStatus = document.getElementById("album-filter-status");
-  const sortSelect = document.getElementById("album-sort-select");
-  const reshuffleBtn = document.getElementById("btn-album-reshuffle");
+  const sortGroup = document.getElementById("album-sort-group");
   const containerEl = document.getElementById("browse-container");
   const sentinelEl = document.getElementById("browse-sentinel");
 
@@ -51,8 +50,22 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   let processedItems = null; // non-null when client-side sorted/filtered over the full list
   let renderedCount = 0;
 
-  sortSelect.value = albumSort;
-  reshuffleBtn.classList.toggle("hidden", albumSort !== "random");
+  function syncSortButtons() {
+    for (const btn of sortGroup.querySelectorAll(".sort-btn")) {
+      const kind = btn.dataset.sortKind;
+      const isTitle = kind === "title" && (albumSort === "title_asc" || albumSort === "title_desc");
+      const isArtist = kind === "artist" && (albumSort === "artist_asc" || albumSort === "artist_desc");
+      const isRand = kind === "random" && albumSort === "random";
+      btn.classList.toggle("active", isTitle || isArtist || isRand);
+      const dir = btn.querySelector(".sort-dir");
+      if (dir) {
+        if (isTitle) dir.textContent = albumSort === "title_asc" ? "↑" : "↓";
+        else if (isArtist) dir.textContent = albumSort === "artist_asc" ? "↑" : "↓";
+        else dir.textContent = "";
+      }
+    }
+  }
+  syncSortButtons();
 
   // Active render mode state for incremental infinite-scroll appends
   let renderedWrap = null;
@@ -92,18 +105,21 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     renderList();
   });
 
-  // Sort & filter controls
-  sortSelect.addEventListener("change", async () => {
-    albumSort = sortSelect.value;
-    localStorage.setItem("roon_album_sort", albumSort);
-    reshuffleBtn.classList.toggle("hidden", albumSort !== "random");
-    await applyAlbumSortAndFilter();
-  });
-
-  reshuffleBtn.addEventListener("click", async () => {
-    if (albumSort === "random") {
-      await applyAlbumSortAndFilter();
+  // Sort & filter controls (clicking Random always reshuffles; clicking Title/Artist flips direction)
+  sortGroup.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".sort-btn[data-sort-kind]");
+    if (!btn) return;
+    const kind = btn.dataset.sortKind;
+    if (kind === "random") {
+      albumSort = "random";
+    } else if (kind === "title") {
+      albumSort = albumSort === "title_asc" ? "title_desc" : "title_asc";
+    } else if (kind === "artist") {
+      albumSort = albumSort === "artist_asc" ? "artist_desc" : "artist_asc";
     }
+    localStorage.setItem("roon_album_sort", albumSort);
+    syncSortButtons();
+    await applyAlbumSortAndFilter();
   });
 
   let filterTimer = null;
@@ -496,8 +512,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     const showAlbumsBar = isAlbumListView();
     subbarEl.classList.toggle("hidden", !showAlbumsBar);
     if (showAlbumsBar) {
-      sortSelect.value = albumSort;
-      reshuffleBtn.classList.toggle("hidden", albumSort !== "random");
+      syncSortButtons();
       if (filterInput.value !== albumFilter) filterInput.value = albumFilter;
     }
 

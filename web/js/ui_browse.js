@@ -1,14 +1,57 @@
-import { api, cleanWorkTitle, imageUrl, MOVEMENT_START_RE } from "./api.js?v=2";
+import { api, cleanWorkTitle, findMovementIndex, imageUrl } from "./api.js?v=2";
 
 const PAGE_SIZE = 72;
 const BULK_PAGE_SIZE = 500;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-/** Strips redundant leading track numbers like "1. " or "03. " so our aligned index column doesn't double-number. */
+/** Strips leading track numbers ("1. ", "03. ", or multi-disc "1-1 ", "2-14 ") so our index column doesn't double-number. */
 function splitTrackNumber(title) {
-  const m = String(title || "").match(/^(\d{1,3})\.\s+(.+)$/);
-  if (m) return { num: m[1].padStart(2, "0"), cleanTitle: m[2] };
-  return { num: null, cleanTitle: title || "" };
+  const s = String(title || "");
+  const single = s.match(/^(\d{1,3})\.\s+(.+)$/);
+  if (single) return { num: single[1].padStart(2, "0"), cleanTitle: single[2] };
+  const multi = s.match(/^(\d{1,2})-(\d{1,3})\s+(.+)$/);
+  if (multi) return { num: `${multi[1]}-${multi[2].padStart(2, "0")}`, cleanTitle: multi[3] };
+  return { num: null, cleanTitle: s };
+}
+
+function splitCredits(sub) {
+  return String(sub || "")
+    .split(/,\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Order-insensitive credit intersection across all movements of a work: hoists shared ensemble to the work header and leaves only soloist differences per movement. */
+function extractWorkCredits(run) {
+  const creditLists = run.map((c) => splitCredits(c.item.subtitle));
+  if (!creditLists.some((l) => l.length > 0)) {
+    return {
+      headerSubtitle: `${run.length} movements`,
+      movementSubtitles: run.map(() => ""),
+    };
+  }
+
+  const lowerSets = creditLists.map((l) => new Set(l.map((x) => x.toLowerCase())));
+  const commonList = [];
+  const commonLower = new Set();
+  for (const name of creditLists[0]) {
+    const low = name.toLowerCase();
+    if (!commonLower.has(low) && lowerSets.every((s) => s.has(low))) {
+      commonLower.add(low);
+      commonList.push(name);
+    }
+  }
+
+  const headerSubtitle =
+    commonList.length > 0
+      ? `${run.length} movements · ${commonList.join(", ")}`
+      : `${run.length} movements`;
+
+  const movementSubtitles = creditLists.map((list) =>
+    list.filter((name) => !commonLower.has(name.toLowerCase())).join(", ")
+  );
+
+  return { headerSubtitle, movementSubtitles };
 }
 
 function parseWorkCandidate(item) {
@@ -20,13 +63,7 @@ function parseWorkCandidate(item) {
     .filter(Boolean);
   if (segs.length < 2) return null;
 
-  let movIdx = -1;
-  for (let i = 1; i < segs.length; i++) {
-    if (MOVEMENT_START_RE.test(segs[i])) {
-      movIdx = i;
-      break;
-    }
-  }
+  const movIdx = findMovementIndex(segs);
   const prefix = movIdx >= 1 ? segs.slice(0, movIdx) : segs.slice(0, -1);
   const key = prefix.map((s) => s.toLowerCase()).join("\u0000");
   return { item, num, cleanTitle, segs, movIdx, prefix, key };
@@ -40,11 +77,15 @@ function groupClassicalTracks(items) {
   const blocks = [];
   let workCount = 0;
   let groupedTrackCount = 0;
+  let standaloneTrackCount = 0;
   let i = 0;
 
   while (i < items.length) {
     const first = parseWorkCandidate(items[i]);
     if (!first) {
+      if (items[i].hint === "action_list" && items[i].item_key && !items[i].image_key) {
+        standaloneTrackCount++;
+      }
       blocks.push({ type: "item", item: items[i] });
       i++;
       continue;
@@ -78,33 +119,32 @@ function groupClassicalTracks(items) {
       }
 
       const workTitle = cleanWorkTitle(run[0].segs.slice(0, commonK));
-      const firstSub = run[0].item.subtitle || "";
-      const sharedSubtitle =
-        firstSub && run.every((c) => (c.item.subtitle || "") === firstSub) ? firstSub : "";
+      const { headerSubtitle, movementSubtitles } = extractWorkCredits(run);
 
-      const movements = run.map((c) => ({
+      const movements = run.map((c, idx) => ({
         item: c.item,
         num: c.num,
         movementTitle: c.segs.slice(commonK).join(": "),
-        subtitle: sharedSubtitle ? "" : c.item.subtitle || "",
+        subtitle: movementSubtitles[idx],
       }));
 
       blocks.push({
         type: "work",
         workTitle,
-        subtitle: sharedSubtitle || `${movements.length} movements`,
+        subtitle: headerSubtitle,
         movements,
       });
       workCount++;
       groupedTrackCount += movements.length;
       i = j;
     } else {
+      standaloneTrackCount++;
       blocks.push({ type: "item", item: items[i] });
       i++;
     }
   }
 
-  return { blocks, workCount, groupedTrackCount };
+  return { blocks, workCount, groupedTrackCount, standaloneTrackCount };
 }
 
 export function createBrowseUI({ state, getActiveZone, openModal, closeModal, toast, onShowBrowseView }) {
@@ -169,6 +209,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   function isAlbumListView() {
     return (
       state.connection?.status === "connected" &&
+      currentHierarchy !== "search" &&
       currentList &&
       !currentList.image_key &&
       currentList.title === "Albums"
@@ -887,7 +928,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     group.appendChild(header);
 
     const table = document.createElement("div");
-    table.className = "browse-table";
+    table.className = "browse-table work-movements";
     for (const mov of block.movements) {
       table.appendChild(
         buildTrackRowElement(mov.item, {
@@ -901,6 +942,58 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
     group.appendChild(table);
     return group;
+  }
+
+  /** Renders a single-movement work at the exact same Level-1 hierarchy as multi-movement works on mixed classical albums. */
+  function buildPeerSingleWorkElement(item) {
+    renderedRowCounter++;
+    const { num, cleanTitle } = splitTrackNumber(item.title);
+    const trackNum = num || String(renderedRowCounter).padStart(2, "0");
+
+    const section = document.createElement("section");
+    section.className = "work-peer-single";
+
+    const row = document.createElement("div");
+    row.className = "list-row track-row";
+
+    const playBtn = document.createElement("button");
+    playBtn.className = "list-row-btn";
+    playBtn.title = `Play "${cleanTitle}" now`;
+    playBtn.addEventListener("click", () => runQuickAction(item, "play", cleanTitle));
+
+    const main = document.createElement("div");
+    main.className = "row-main";
+
+    const t1 = document.createElement("div");
+    t1.className = "row-title";
+    t1.textContent = cleanTitle;
+    main.appendChild(t1);
+
+    const t2 = document.createElement("div");
+    t2.className = "row-sub";
+    const numSpan = document.createElement("span");
+    numSpan.className = "work-track-num";
+    numSpan.textContent = trackNum;
+    t2.appendChild(numSpan);
+    if (item.subtitle) {
+      t2.appendChild(document.createTextNode(item.subtitle));
+    }
+    main.appendChild(t2);
+    playBtn.appendChild(main);
+
+    const moreBtn = document.createElement("button");
+    moreBtn.className = "row-more-btn";
+    moreBtn.title = "More playback options";
+    moreBtn.setAttribute("aria-label", `More options for ${cleanTitle}`);
+    moreBtn.textContent = "•••";
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openActionSheet(item, cleanTitle, item.subtitle);
+    });
+
+    row.append(playBtn, moreBtn);
+    section.appendChild(row);
+    return section;
   }
 
   function buildItemElement(item) {
@@ -1071,12 +1164,13 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       if (primaryAction) {
         const noun = primaryAction.title.replace(/^play\s+/i, "").toUpperCase() || "COLLECTION";
         if (classicalGroup && classicalGroup.workCount > 0) {
-          const allGrouped = classicalGroup.groupedTrackCount === displayItems.length;
+          const allGrouped = classicalGroup.standaloneTrackCount === 0 && classicalGroup.groupedTrackCount === displayItems.length;
+          const totalWorks = classicalGroup.workCount + classicalGroup.standaloneTrackCount;
           const unit = allGrouped
             ? `MOVEMENT${effectiveCount === 1 ? "" : "S"}`
             : `TRACK${effectiveCount === 1 ? "" : "S"}`;
-          kicker.textContent = `${noun} · ${classicalGroup.workCount} WORK${
-            classicalGroup.workCount === 1 ? "" : "S"
+          kicker.textContent = `${noun} · ${totalWorks} WORK${
+            totalWorks === 1 ? "" : "S"
           } · ${effectiveCount} ${unit}`;
         } else {
           const unit =
@@ -1162,6 +1256,9 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
         if (block.type === "work") {
           pendingTable = null;
           renderedWrap.appendChild(buildWorkGroupElement(block));
+        } else if (block.item.hint === "action_list" && block.item.item_key && !block.item.image_key) {
+          pendingTable = null;
+          renderedWrap.appendChild(buildPeerSingleWorkElement(block.item));
         } else {
           if (!pendingTable) {
             pendingTable = document.createElement("div");

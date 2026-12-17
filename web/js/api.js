@@ -40,8 +40,33 @@ export function formatVolume(value, type) {
   return type === "db" ? `${value.toFixed(1)} dB` : `${Math.round(value)}`;
 }
 
-export const MOVEMENT_START_RE =
-  /^(?:[IVXLCDM]{1,5}(?:\.|\s+[-–—])(?:\s+|$)|[0-9]{1,2}\.(?:\s+|$)|(?:No\.\s*\d+|Act\s+[IVX0-9]+|Part\s+[IVX0-9]+|Allegro|Allegretto|Adagio|Andante|Andantino|Presto|Largo|Larghetto|Lento|Moderato|Maestoso|Vivace|Grave|Scherzo|Finale|Prelude|Prélude|Fugue|Overture|Ouverture|Aria|Recitative|Recitativo|Chorus|Chorale|Choral|Sinfonia|Sinfony|Kyrie|Gloria|Credo|Sanctus|Agnus|Menuet|Minuet|Rondo|Intermezzo|Tema|Theme|Variation|Introduction|Cadenza|Coda|Marcia|Toccata|Sarabande|Courante|Allemande|Gigue|Bourrée|Gavotte|Passacaglia|Chaconne|Capriccio|Fantasia|Siciliana|Romanze|Romance|Nocturne|Impromptu|Etude|Étude|Waltz|Valse|Mazurka|Polonaise|Berceuse|Barcarolle|Langsam|Lebhaft|Trauermarsch)\b)/i;
+// Tier 1: Unambiguous numbered / tempo / structural movement markers
+const MOVEMENT_STRONG_RE =
+  /^(?:[IVXLCDM]{1,5}(?:\.|\s+[-–—])(?:\s+|$)|[0-9]{1,2}\.(?:\s+|$)|(?:No\.\s*\d+|Act\s+[IVX0-9]+|Part\s+[IVX0-9]+|Mov(?:ement)?\s+[IVX0-9]+|Allegro|Allegretto|Adagio|Andante|Andantino|Presto|Prestissimo|Largo|Larghetto|Lento|Moderato|Maestoso|Vivace|Grave|Finale|Recitative|Recitativo|Aria|Chorus|Chorale|Choral|Introduction|Cadenza|Coda|Langsam|Lebhaft|Trauermarsch)\b)/i;
+
+// Tier 2: Genre/Mass terms that can be EITHER a work title or a movement title
+const MOVEMENT_GENRE_RE =
+  /^(?:Scherzo|Prelude|Prélude|Fugue|Overture|Ouverture|Sinfonia|Sinfony|Kyrie|Gloria|Credo|Sanctus|Agnus|Menuet|Minuet|Rondo|Intermezzo|Tema|Theme|Variation|Marcia|Toccata|Sarabande|Courante|Allemande|Gigue|Bourrée|Gavotte|Passacaglia|Chaconne|Capriccio|Fantasia|Siciliana|Romanze|Romance|Nocturne|Impromptu|Etude|Étude|Waltz|Valse|Mazurka|Polonaise|Berceuse|Barcarolle)\b/i;
+
+// Catalog / key signatures that mark a segment as a Work title rather than a movement
+const WORK_META_RE =
+  /\b(?:Op\.|BWV|RV|HWV|KV|K\.|Hob\.|Wq\.|PWV|TWV|LV|WoO|D\.?\s*\d|in\s+[A-G](?:[#b]|-?(?:flat|sharp))?\s+(?:major|minor)|en\s+(?:ut|do|ré|mi|fa|sol|la|si)\b)/i;
+
+/**
+ * Finds the index (>= 1) of the first movement segment in a `": "`-split classical title.
+ * Checks Tier 1 (numbered/tempo) markers first so `"Composer: Gloria in D Major, RV 589: I. Gloria"`
+ * keeps `"Gloria in D Major, RV 589"` inside the Work prefix instead of truncating to `"Composer"`.
+ */
+export function findMovementIndex(segs) {
+  if (!segs || segs.length < 2) return -1;
+  for (let i = 1; i < segs.length; i++) {
+    if (MOVEMENT_STRONG_RE.test(segs[i])) return i;
+  }
+  for (let i = 1; i < segs.length; i++) {
+    if (MOVEMENT_GENRE_RE.test(segs[i]) && !WORK_META_RE.test(segs[i])) return i;
+  }
+  return -1;
+}
 
 /** Collapses Roon's duplicate "Work: Composer: Work" prefixes into a single clean work title. */
 export function cleanWorkTitle(prefixSegs) {
@@ -65,14 +90,7 @@ export function splitClassicalNowPlaying(rawTitle) {
   const segs = title.split(/:\s+/).filter(Boolean);
   if (segs.length < 2) return null;
 
-  // Find first segment (after index 0) that looks like a movement / part
-  let movIdx = -1;
-  for (let i = 1; i < segs.length; i++) {
-    if (MOVEMENT_START_RE.test(segs[i])) {
-      movIdx = i;
-      break;
-    }
-  }
+  const movIdx = findMovementIndex(segs);
   if (movIdx === -1) return null;
 
   const work = cleanWorkTitle(segs.slice(0, movIdx));

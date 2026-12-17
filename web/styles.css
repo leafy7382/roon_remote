@@ -1040,22 +1040,29 @@ code {
   padding: 0 14px;
 }
 
-/* Classical Work / Movement Grouping */
-.work-group {
-  margin-bottom: 18px;
+/* Classical Work / Movement Grouping — Pure Hierarchical Placement (No Cards) */
+.browse-works {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
-.work-group:last-child {
-  margin-bottom: 0;
+.work-group {
+  margin: 0;
+  padding: 18px 0 8px;
+  border-top: 1px solid var(--line-strong);
+}
+.work-group:first-child {
+  padding-top: 6px;
+  border-top: none;
 }
 .work-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 10px 10px;
-  border-top: 1.5px solid var(--line-strong);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  padding: 0 0 10px 0;
+  border: none;
+  background: transparent;
 }
 .work-header-meta {
   min-width: 0;
@@ -1063,15 +1070,16 @@ code {
   max-width: 100%;
 }
 .work-title {
-  font-size: 14.5px;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: var(--ink);
+  line-height: 1.25;
 }
 .work-sub {
   font-size: 12px;
   color: var(--ink-2);
-  margin-top: 2px;
+  margin-top: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1082,22 +1090,84 @@ code {
   gap: 6px;
   flex-shrink: 0;
 }
+.work-movements {
+  margin-left: 32px;
+  padding-top: 2px;
+}
 .movement-row {
-  padding-left: 16px;
+  padding-left: 0;
+  border-bottom: 1px solid var(--line);
+}
+.movement-row:last-child {
+  border-bottom: none;
 }
 .movement-row .list-row-btn {
-  min-height: 42px;
-  padding-top: 5px;
-  padding-bottom: 5px;
+  min-height: 40px;
+  padding: 6px 8px 6px 4px;
+  gap: 12px;
 }
 .movement-row .row-title {
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 480;
+  color: var(--ink);
+}
+.movement-row .row-sub {
+  font-size: 11.5px;
+  color: var(--ink-3);
 }
 
+/* Single-movement peer work: exact same Level-1 alignment & typography as multi-movement works */
+.work-peer-single {
+  border-top: 1px solid var(--line-strong);
+  padding: 4px 0;
+}
+.work-peer-single:first-child {
+  border-top: none;
+}
+.work-peer-single .list-row {
+  border-bottom: none;
+}
+.work-peer-single .list-row-btn {
+  padding: 12px 8px 12px 0;
+  min-height: 54px;
+  gap: 12px;
+}
+.work-peer-single .row-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.work-peer-single .row-sub {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-top: 3px;
+}
+.work-track-num {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-right: 7px;
+}
+
+[data-theme="eink"] .work-group,
+[data-theme="eink"] .work-peer-single {
+  border-top: 1.5px solid #000000;
+}
+[data-theme="eink"] .work-group:first-child,
+[data-theme="eink"] .work-peer-single:first-child {
+  border-top: none;
+}
 [data-theme="eink"] .work-header {
-  border-top: 2px solid #000000;
-  border-bottom: 1.5px solid #000000;
-  background: #f0f0f0;
+  border: none;
+  background: transparent;
+}
+[data-theme="eink"] .movement-row {
+  border-bottom: 1px solid #bdbdbd;
+}
+[data-theme="eink"] .movement-row:last-child {
+  border-bottom: none;
 }
 [data-theme="eink"] .work-actions .btn {
   border-width: 1.5px;
@@ -1119,6 +1189,9 @@ code {
 .list-row:first-child {
   border-top: 1px solid var(--line);
 }
+.browse-works .list-row:first-child {
+  border-top: none;
+}
 .list-row:hover {
   background: var(--hover);
 }
@@ -1139,10 +1212,11 @@ code {
 }
 
 .row-idx {
-  width: 26px;
+  min-width: 26px;
   text-align: right;
   font-size: 11.5px;
   color: var(--ink-3);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -2139,14 +2213,16 @@ input[type="password"]:focus {
   .stage-movement { font-size: 15px; }
   .stage-artist { font-size: 14px; }
 
+  .work-group { padding: 14px 0 6px; }
   .work-header {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
-    padding: 10px;
+    padding: 0 0 8px 0;
   }
   .work-header-meta { width: 100%; }
-  .movement-row { padding-left: 6px; }
+  .work-movements { margin-left: 20px; }
+  .work-peer-single .list-row-btn { padding: 10px 6px 10px 0; }
   .stage-controls { gap: 6px; flex-wrap: wrap; }
 
   /* Toggle between Playing and Up Next inside Stage on mobile & portrait tablets */

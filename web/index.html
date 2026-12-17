@@ -163,6 +163,30 @@
           <!-- Editorial Hero Banner (rendered when inside Album / Artist / Playlist) -->
           <div id="browse-hero" class="browse-hero hidden"></div>
 
+          <!-- Album Sort & Instant Filter Bar -->
+          <div id="browse-subbar" class="browse-subbar hidden">
+            <div class="subbar-filter">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+              </svg>
+              <input id="album-filter-input" type="search" placeholder="Filter albums or artists…" autocomplete="off" />
+              <span id="album-filter-status" class="mono small muted"></span>
+            </div>
+            <div class="subbar-sort">
+              <label for="album-sort-select" class="rail-label" style="padding:0">SORT</label>
+              <select id="album-sort-select" class="sort-select" aria-label="Sort albums">
+                <option value="title_asc">Title A → Z</option>
+                <option value="title_desc">Title Z → A</option>
+                <option value="artist_asc">Artist A → Z</option>
+                <option value="artist_desc">Artist Z → A</option>
+                <option value="random">Random</option>
+              </select>
+              <button id="btn-album-reshuffle" class="tool-btn hidden" title="Reshuffle albums" aria-label="Reshuffle albums">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+              </button>
+            </div>
+          </div>
+
           <!-- Browse Items Container -->
           <div id="browse-container" class="browse-container">
             <div class="empty-state">Connect to a Roon Core to explore your library.</div>

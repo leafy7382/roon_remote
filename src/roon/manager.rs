@@ -784,25 +784,27 @@ impl RoonManager {
             .await
             .map_err(|e| e.to_string())?;
 
-        // Background-warm uncached 320px thumbnails for this browse page
-        let mut keys = Vec::new();
-        let mut seen = HashSet::new();
-        if let Some(ref list) = resp.list {
-            if let Some(ref k) = list.image_key {
-                if seen.insert(k.clone()) {
-                    keys.push(k.clone());
+        // Background-warm uncached 320px thumbnails for normal browse pages (skip bulk metadata index loads)
+        if resp.items.len() <= 100 {
+            let mut keys = Vec::new();
+            let mut seen = HashSet::new();
+            if let Some(ref list) = resp.list {
+                if let Some(ref k) = list.image_key {
+                    if seen.insert(k.clone()) {
+                        keys.push(k.clone());
+                    }
                 }
             }
-        }
-        for item in &resp.items {
-            if let Some(ref k) = item.image_key {
-                if seen.insert(k.clone()) {
-                    keys.push(k.clone());
+            for item in &resp.items {
+                if let Some(ref k) = item.image_key {
+                    if seen.insert(k.clone()) {
+                        keys.push(k.clone());
+                    }
                 }
             }
-        }
-        if !keys.is_empty() {
-            self.prefetch_images(keys, 320);
+            if !keys.is_empty() {
+                self.prefetch_images(keys, 320);
+            }
         }
 
         Ok(resp)

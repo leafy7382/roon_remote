@@ -1,6 +1,8 @@
 import { api, imageUrl } from "./api.js?v=2";
 
 const PAGE_SIZE = 72;
+const BULK_PAGE_SIZE = 500;
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export function createBrowseUI({ state, getActiveZone, openModal, closeModal, toast, onShowBrowseView }) {
   const viewEl = document.getElementById("view-browse");
@@ -14,6 +16,11 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   const titleEl = document.getElementById("browse-title");
   const countEl = document.getElementById("browse-count");
   const heroEl = document.getElementById("browse-hero");
+  const subbarEl = document.getElementById("browse-subbar");
+  const filterInput = document.getElementById("album-filter-input");
+  const filterStatus = document.getElementById("album-filter-status");
+  const sortSelect = document.getElementById("album-sort-select");
+  const reshuffleBtn = document.getElementById("btn-album-reshuffle");
   const containerEl = document.getElementById("browse-container");
   const sentinelEl = document.getElementById("browse-sentinel");
 
@@ -36,11 +43,35 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   let pendingPromptItem = null;
   let layoutMode = localStorage.getItem("roon_browse_layout") || "auto";
 
+  // Album sort & instant filter state
+  let albumSort = localStorage.getItem("roon_album_sort") || "title_asc";
+  let albumFilter = "";
+  let allIndexLoaded = false;
+  let allIndexLoading = false;
+  let processedItems = null; // non-null when client-side sorted/filtered over the full list
+  let renderedCount = 0;
+
+  sortSelect.value = albumSort;
+  reshuffleBtn.classList.toggle("hidden", albumSort !== "random");
+
   // Active render mode state for incremental infinite-scroll appends
   let renderedWrap = null;
   let renderedUseGrid = false;
   let renderedShowHero = false;
   let renderedRowCounter = 0;
+
+  function isAlbumListView() {
+    return (
+      state.connection?.status === "connected" &&
+      currentList &&
+      !currentList.image_key &&
+      currentList.title === "Albums"
+    );
+  }
+
+  function needsFullIndex() {
+    return isAlbumListView() && (albumSort !== "title_asc" || albumFilter.length > 0);
+  }
 
   function syncLayoutButtons() {
     viewAutoBtn.classList.toggle("active", layoutMode === "auto");
@@ -59,6 +90,27 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     localStorage.setItem("roon_browse_layout", layoutMode);
     syncLayoutButtons();
     renderList();
+  });
+
+  // Sort & filter controls
+  sortSelect.addEventListener("change", async () => {
+    albumSort = sortSelect.value;
+    localStorage.setItem("roon_album_sort", albumSort);
+    reshuffleBtn.classList.toggle("hidden", albumSort !== "random");
+    await applyAlbumSortAndFilter();
+  });
+
+  reshuffleBtn.addEventListener("click", async () => {
+    if (albumSort === "random") {
+      await applyAlbumSortAndFilter();
+    }
+  });
+
+  let filterTimer = null;
+  filterInput.addEventListener("input", () => {
+    albumFilter = filterInput.value.trim();
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => applyAlbumSortAndFilter(), 120);
   });
 
   function onHierarchyClick(e) {
@@ -96,15 +148,25 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
   observer.observe(sentinelEl);
 
   function hasMoreItems() {
+    if (state.connection?.status !== "connected") return false;
+    if (processedItems !== null) {
+      return renderedCount < processedItems.length;
+    }
     const total = currentList?.count ?? 0;
-    return state.connection?.status === "connected" && currentItems.length > 0 && currentItems.length < total;
+    return currentItems.length > 0 && currentItems.length < total;
   }
 
   async function maybeLoadMore() {
-    if (isNavigating || isLoadingMore || !hasMoreItems()) return;
+    if (isNavigating || isLoadingMore || allIndexLoading || !hasMoreItems()) return;
     isLoadingMore = true;
     try {
-      await loadPage(currentItems.length, true);
+      if (processedItems !== null) {
+        const nextSlice = processedItems.slice(renderedCount, renderedCount + PAGE_SIZE);
+        renderedCount += nextSlice.length;
+        appendItemsToDom(nextSlice);
+      } else {
+        await loadPage(currentItems.length, true);
+      }
     } catch (err) {
       toast(err.message, true);
     } finally {
@@ -145,6 +207,8 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
         } else {
           currentList = loaded.list || top.list;
           currentItems = loaded.items || [];
+          allIndexLoaded = true;
+          processedItems = null;
           renderList();
         }
       }
@@ -170,6 +234,105 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
   }
 
+  async function ensureFullAlbumIndex() {
+    const total = currentList?.count ?? 0;
+    if (allIndexLoaded || currentItems.length >= total) {
+      allIndexLoaded = true;
+      return;
+    }
+    if (allIndexLoading) return;
+    allIndexLoading = true;
+    filterStatus.textContent = `Indexing ${currentItems.length}/${total}…`;
+    try {
+      const level = currentList?.level ?? 0;
+      const targetHierarchy = currentHierarchy;
+      let offset = currentItems.length;
+      const combined = [...currentItems];
+      while (offset < total) {
+        if (currentHierarchy !== targetHierarchy || (currentList?.level ?? 0) !== level) {
+          return;
+        }
+        const res = await api.browseLoad(
+          browsePayload({ level, offset, count: BULK_PAGE_SIZE })
+        );
+        const chunk = res.items || [];
+        if (chunk.length === 0) break;
+        combined.push(...chunk);
+        offset += chunk.length;
+        filterStatus.textContent = `Indexing ${Math.min(offset, total)}/${total}…`;
+      }
+      currentItems = combined;
+      allIndexLoaded = true;
+    } catch (err) {
+      toast(err.message, true);
+    } finally {
+      allIndexLoading = false;
+      filterStatus.textContent = "";
+    }
+  }
+
+  function sortItems(items, mode) {
+    const out = [...items];
+    switch (mode) {
+      case "title_desc":
+        out.sort((a, b) => collator.compare(b.title || "", a.title || ""));
+        break;
+      case "artist_asc":
+        out.sort(
+          (a, b) =>
+            collator.compare(a.subtitle || "\uffff", b.subtitle || "\uffff") ||
+            collator.compare(a.title || "", b.title || "")
+        );
+        break;
+      case "artist_desc":
+        out.sort(
+          (a, b) =>
+            collator.compare(b.subtitle || "", a.subtitle || "") ||
+            collator.compare(a.title || "", b.title || "")
+        );
+        break;
+      case "random":
+        for (let i = out.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [out[i], out[j]] = [out[j], out[i]];
+        }
+        break;
+      default:
+        break;
+    }
+    return out;
+  }
+
+  async function applyAlbumSortAndFilter() {
+    if (!isAlbumListView()) {
+      processedItems = null;
+      return;
+    }
+    if (!needsFullIndex()) {
+      processedItems = null;
+      filterStatus.textContent = "";
+      renderList();
+      return;
+    }
+
+    await ensureFullAlbumIndex();
+    if (!isAlbumListView()) return;
+
+    let list = currentItems;
+    if (albumFilter) {
+      const q = albumFilter.toLowerCase();
+      list = list.filter(
+        (it) =>
+          (it.title || "").toLowerCase().includes(q) ||
+          (it.subtitle || "").toLowerCase().includes(q)
+      );
+    }
+    processedItems = sortItems(list, albumSort);
+    filterStatus.textContent = albumFilter ? `${processedItems.length} / ${currentItems.length}` : "";
+    renderList();
+    viewEl?.scrollTo({ top: 0, behavior: "instant" });
+  }
+
   async function navigate(opts = {}) {
     if (state.connection?.status !== "connected") return;
     if (isNavigating) return;
@@ -180,10 +343,20 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
         toast(res.message || "Done", Boolean(res.is_error));
       } else if (res.action === "list") {
         currentList = res.list;
+        allIndexLoaded = false;
+        processedItems = null;
         await loadPage(0, false);
+        if (needsFullIndex()) {
+          await applyAlbumSortAndFilter();
+        }
         viewEl?.scrollTo({ top: 0, behavior: "instant" });
       } else if (res.action === "replace_item" || res.action === "remove_item") {
+        allIndexLoaded = false;
+        processedItems = null;
         await loadPage(0, false);
+        if (needsFullIndex()) {
+          await applyAlbumSortAndFilter();
+        }
       }
     } catch (err) {
       toast(err.message, true);
@@ -200,11 +373,16 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     const incoming = res.items || [];
     if (append && renderedWrap && incoming.length > 0) {
       currentItems = [...currentItems, ...incoming];
+      renderedCount = currentItems.length;
       appendItemsToDom(incoming);
     } else if (append) {
       currentItems = [...currentItems, ...incoming];
+      renderedCount = currentItems.length;
     } else {
       currentItems = incoming;
+      if (currentItems.length >= (currentList?.count ?? 0)) {
+        allIndexLoaded = true;
+      }
       renderList();
     }
   }
@@ -308,16 +486,33 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       countEl.textContent = "";
       backBtn.disabled = true;
       heroEl.classList.add("hidden");
+      subbarEl.classList.add("hidden");
       containerEl.innerHTML = `<div class="empty-state">Connect to a Roon Core to explore your library.</div>`;
       return;
     }
 
     const list = currentList;
     titleEl.textContent = list?.title || "Explore";
-    countEl.textContent = list && list.count > 0 ? `${list.count}` : "";
+    const showAlbumsBar = isAlbumListView();
+    subbarEl.classList.toggle("hidden", !showAlbumsBar);
+    if (showAlbumsBar) {
+      sortSelect.value = albumSort;
+      reshuffleBtn.classList.toggle("hidden", albumSort !== "random");
+      if (filterInput.value !== albumFilter) filterInput.value = albumFilter;
+    }
+
+    const activeSource = processedItems !== null ? processedItems : currentItems;
+    countEl.textContent =
+      processedItems !== null && albumFilter
+        ? `${processedItems.length} / ${list?.count ?? currentItems.length}`
+        : list && list.count > 0
+        ? `${list.count}`
+        : "";
     backBtn.disabled = !list || (list.level ?? 0) === 0;
 
-    let displayItems = currentItems;
+    let displayItems = processedItems !== null ? activeSource.slice(0, PAGE_SIZE) : activeSource;
+    renderedCount = displayItems.length;
+
     renderedShowHero = Boolean(list && list.image_key && (list.level ?? 0) > 0);
     if (renderedShowHero) {
       let primaryAction = null;
@@ -376,7 +571,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
 
     if (displayItems.length === 0) {
-      containerEl.innerHTML = `<div class="empty-state">No items in this view.</div>`;
+      containerEl.innerHTML = `<div class="empty-state">${albumFilter && showAlbumsBar ? `No albums match "${albumFilter}".` : "No items in this view."}</div>`;
       return;
     }
 
@@ -424,6 +619,8 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
       hasInitialized = false;
       currentList = null;
       currentItems = [];
+      processedItems = null;
+      allIndexLoaded = false;
       renderList();
     }
   }

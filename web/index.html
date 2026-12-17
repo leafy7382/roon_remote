@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c0c0d" id="meta-theme-color" />
+  <title>Roon Web Remote</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="stylesheet" href="/styles.css?v=2" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("roon_theme");
+        var theme = saved || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        document.documentElement.setAttribute("data-theme", theme);
+        var meta = document.getElementById("meta-theme-color");
+        if (meta) meta.setAttribute("content", theme === "light" ? "#f7f7f5" : "#0c0c0d");
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Connection / Pairing Alert Strip -->
+    <div id="connection-banner" class="connection-banner hidden"></div>
+
+    <!-- Main 3-Region Body: Left Rail + Center Stage + Slide-over Queue Drawer -->
+    <div class="main-frame">
+      <!-- Left Navigation Rail -->
+      <aside class="rail" aria-label="Navigation">
+        <div class="rail-header">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <span class="brand-name">ROON</span>
+          </div>
+          <button id="btn-theme-toggle" class="tool-btn" title="Toggle Light / Dark theme (T)" aria-label="Toggle theme">
+            <svg id="theme-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75"></svg>
+          </button>
+        </div>
+
+        <button id="btn-rail-search" class="rail-search-trigger" title="Search library (/)">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+          </svg>
+          <span>Search…</span>
+          <kbd>/</kbd>
+        </button>
+
+        <div class="rail-scroll">
+          <div class="rail-section">
+            <div class="rail-label">LIBRARY</div>
+            <nav id="hierarchy-nav" class="rail-nav" aria-label="Library hierarchies">
+              <button class="rail-item active" data-hierarchy="browse">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+                <span>Explore</span>
+              </button>
+              <button class="rail-item" data-hierarchy="albums">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18" rx="1.5"/><circle cx="12" cy="12" r="3.5"/></svg>
+                <span>Albums</span>
+              </button>
+              <button class="rail-item" data-hierarchy="artists">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.8 3.6-6 8-6s8 2.2 8 6"/></svg>
+                <span>Artists</span>
+              </button>
+              <button class="rail-item" data-hierarchy="playlists">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="17" x2="12" y2="17"/><path d="M18 13v6a2 2 0 1 1-1.5-1.94"/></svg>
+                <span>Playlists</span>
+              </button>
+              <button class="rail-item" data-hierarchy="genres">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7.5" height="7.5" rx="1"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1"/></svg>
+                <span>Genres</span>
+              </button>
+              <button class="rail-item" data-hierarchy="internet_radio">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48 0a6 6 0 0 1 0-8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+                <span>Live Radio</span>
+              </button>
+            </nav>
+          </div>
+
+          <div class="rail-section">
+            <div class="rail-section-head">
+              <span class="rail-label">ZONES</span>
+              <button id="btn-group-zones" class="rail-mini-action" title="Group or ungroup outputs">Group</button>
+            </div>
+            <div id="rail-zones-list" class="rail-zones-list">
+              <div class="rail-empty">No active zones</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rail-footer">
+          <button id="btn-core-status" class="core-footer-btn" title="Configure Roon Core">
+            <span class="status-dot"></span>
+            <span class="status-label">Connecting…</span>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" class="core-gear">
+              <path d="M9 18l6-6-6-6"/>
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Center Canvas -->
+      <main class="canvas">
+        <!-- Sticky Top Bar inside Canvas -->
+        <header class="canvas-topbar">
+          <div class="canvas-nav">
+            <button id="btn-browse-back" class="tool-btn" title="Back" aria-label="Back" disabled>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <button id="btn-browse-home" class="tool-btn" title="Top of section" aria-label="Top of section">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+            </button>
+            <div class="canvas-crumb">
+              <span id="browse-title" class="crumb-title">Explore</span>
+              <span id="browse-count" class="crumb-count mono"></span>
+            </div>
+          </div>
+
+          <div class="canvas-tools">
+            <form id="browse-search-form" class="inline-search">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+              </svg>
+              <input id="browse-search-input" type="search" placeholder="Search library…" autocomplete="off" />
+            </form>
+
+            <div class="segmented" role="group" aria-label="View layout">
+              <button id="btn-view-auto" class="seg-btn active" data-layout="auto" title="Grid / Smart layout">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7.5" height="7.5"/><rect x="13.5" y="3" width="7.5" height="7.5"/><rect x="3" y="13.5" width="7.5" height="7.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5"/></svg>
+              </button>
+              <button id="btn-view-list" class="seg-btn" data-layout="list" title="Dense list view">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+              </button>
+            </div>
+
+            <button id="btn-browse-refresh" class="tool-btn" title="Refresh" aria-label="Refresh">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+
+            <!-- Mobile-only Theme & Core triggers -->
+            <button id="btn-mobile-theme" class="tool-btn mobile-only" title="Toggle theme" aria-label="Toggle theme">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+            </button>
+            <button id="btn-mobile-core" class="tool-btn mobile-only" title="Roon Core" aria-label="Roon Core">
+              <span class="status-dot" id="mobile-status-dot"></span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Primary View: Library Browse -->
+        <section id="view-browse" class="canvas-view active">
+          <!-- Mobile Hierarchy Strip -->
+          <div class="mobile-hierarchy-strip" id="mobile-hierarchy-strip">
+            <button class="chip active" data-hierarchy="browse">Explore</button>
+            <button class="chip" data-hierarchy="albums">Albums</button>
+            <button class="chip" data-hierarchy="artists">Artists</button>
+            <button class="chip" data-hierarchy="playlists">Playlists</button>
+            <button class="chip" data-hierarchy="genres">Genres</button>
+            <button class="chip" data-hierarchy="internet_radio">Radio</button>
+          </div>
+
+          <!-- Editorial Hero Banner (rendered when inside Album / Artist / Playlist) -->
+          <div id="browse-hero" class="browse-hero hidden"></div>
+
+          <!-- Browse Items Container -->
+          <div id="browse-container" class="browse-container">
+            <div class="empty-state">Connect to a Roon Core to explore your library.</div>
+          </div>
+
+          <div id="browse-sentinel" class="scroll-sentinel" aria-hidden="true"></div>
+        </section>
+
+        <!-- Mobile-accessible Zones View -->
+        <section id="view-zones" class="canvas-view">
+          <div class="section-header">
+            <div>
+              <h1>Zones</h1>
+              <p class="muted">Active endpoints, output levels, and grouping</p>
+            </div>
+            <button id="btn-zones-group-open" class="btn btn-outline btn-sm">Group Outputs</button>
+          </div>
+          <div id="zones-grid" class="zones-grid"></div>
+        </section>
+      </main>
+
+      <!-- Slide-Over Queue Drawer -->
+      <aside id="queue-drawer" class="queue-drawer" aria-label="Queue">
+        <div class="drawer-header">
+          <div>
+            <div class="rail-label">UP NEXT</div>
+            <div id="queue-meta" class="drawer-sub">No zone selected</div>
+          </div>
+          <button id="btn-close-queue" class="tool-btn" title="Close Queue (Q)" aria-label="Close Queue">&times;</button>
+        </div>
+        <div id="queue-list" class="queue-list">
+          <div class="empty-state">Queue is empty.</div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Anchored Bottom Playback Dock -->
+    <footer class="dock" aria-label="Playback controls">
+      <!-- Flush Top Scrubber -->
+      <div class="dock-scrubber">
+        <div class="scrubber-track">
+          <div id="dock-scrubber-fill" class="scrubber-fill"></div>
+        </div>
+        <input id="dock-seek-slider" type="range" class="scrubber-input" min="0" max="100" value="0" aria-label="Seek position" disabled />
+      </div>
+
+      <div class="dock-inner">
+        <!-- Left: Track Info + Art -->
+        <div class="dock-track" id="dock-track-trigger" role="button" tabindex="0" title="Open Now Playing Stage (F)">
+          <div class="dock-art-wrap" id="dock-art-wrap">
+            <div class="dock-art-placeholder">♪</div>
+          </div>
+          <div class="dock-meta">
+            <div id="dock-title" class="dock-title">Nothing playing</div>
+            <div id="dock-subtitle" class="dock-subtitle">Select a zone or track</div>
+          </div>
+        </div>
+
+        <!-- Center: Transport -->
+        <div class="dock-transport">
+          <div class="transport-row">
+            <button id="dock-btn-shuffle" class="t-btn t-btn-sm" title="Shuffle" aria-label="Shuffle">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            </button>
+            <button id="dock-btn-prev" class="t-btn" title="Previous (Shift+P)" aria-label="Previous">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+            </button>
+            <button id="dock-btn-playpause" class="t-play-btn" title="Play / Pause (Space)" aria-label="Play or pause">
+              <svg id="dock-play-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            </button>
+            <button id="dock-btn-next" class="t-btn" title="Next (Shift+N)" aria-label="Next">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+            </button>
+            <button id="dock-btn-loop" class="t-btn t-btn-sm" title="Repeat" aria-label="Repeat">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+            <button id="dock-btn-radio" class="t-btn t-btn-sm" title="Roon Radio" aria-label="Roon Radio">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48 0a6 6 0 0 1 0-8.49"/></svg>
+            </button>
+          </div>
+          <div class="dock-time mono">
+            <span id="dock-elapsed">0:00</span>
+            <span class="time-sep">/</span>
+            <span id="dock-total">0:00</span>
+          </div>
+        </div>
+
+        <!-- Right: Volume, Zone Mixer Popover, Queue, Stage Expand -->
+        <div class="dock-right">
+          <div id="dock-inline-volume" class="dock-inline-volume"></div>
+
+          <button id="btn-mixer-popover" class="dock-pill" title="Zone & Output Mixer">
+            <span class="eq-bars hidden" id="dock-eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span id="dock-zone-name">No zone</span>
+          </button>
+
+          <button id="btn-toggle-queue" class="tool-btn" title="Toggle Queue (Q)" aria-label="Toggle Queue">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/><polygon points="18 12 22 15 18 18 18 12" fill="currentColor" stroke="none"/></svg>
+            <span id="queue-count-badge" class="micro-badge hidden">0</span>
+          </button>
+
+          <button id="btn-open-stage" class="tool-btn" title="Now Playing Stage (F)" aria-label="Full-screen Now Playing">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Volume & Zone Popover anchored above Dock -->
+      <div id="mixer-popover" class="popover hidden" role="dialog" aria-label="Zone volume and outputs"></div>
+    </footer>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-nav" aria-label="Mobile navigation">
+      <button class="mobile-nav-btn active" data-mobile-view="browse">Library</button>
+      <button class="mobile-nav-btn" data-mobile-view="queue">Queue</button>
+      <button class="mobile-nav-btn" data-mobile-view="zones">Zones</button>
+      <button class="mobile-nav-btn" data-mobile-view="stage">Playing</button>
+    </nav>
+  </div>
+
+  <!-- Full-Screen Audiophile Stage Now Playing Overlay -->
+  <div id="stage-overlay" class="stage-overlay hidden" role="dialog" aria-modal="true" aria-label="Now Playing Stage">
+    <div class="stage-ambient" id="stage-ambient"></div>
+    <header class="stage-topbar">
+      <div class="stage-zone-label">
+        <span class="rail-label">NOW PLAYING</span>
+        <span id="stage-zone-name" class="stage-zone-pill"></span>
+      </div>
+      <div class="stage-top-actions">
+        <button id="btn-stage-queue-toggle" class="btn btn-outline btn-sm">Up Next</button>
+        <button id="btn-close-stage" class="tool-btn" title="Close Stage (Esc)" aria-label="Close Now Playing">&times;</button>
+      </div>
+    </header>
+
+    <div class="stage-body">
+      <div class="stage-main">
+        <div class="stage-art-frame" id="stage-art-frame">
+          <div class="stage-art-empty">Nothing playing</div>
+        </div>
+
+        <div class="stage-info">
+          <h1 id="stage-title" class="stage-title">Nothing playing</h1>
+          <div id="stage-artist" class="stage-artist"></div>
+          <div id="stage-album" class="stage-album"></div>
+        </div>
+
+        <div class="stage-scrubber">
+          <div class="scrubber-track stage-track">
+            <div id="stage-scrubber-fill" class="scrubber-fill"></div>
+          </div>
+          <input id="stage-seek-slider" type="range" class="scrubber-input" min="0" max="100" value="0" aria-label="Seek position" disabled />
+          <div class="stage-times mono">
+            <span id="stage-elapsed">0:00</span>
+            <span id="stage-total">0:00</span>
+          </div>
+        </div>
+
+        <div class="stage-controls">
+          <button id="stage-btn-shuffle" class="t-btn" title="Shuffle" aria-label="Shuffle">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+          </button>
+          <button id="stage-btn-prev" class="t-btn t-btn-lg" title="Previous" aria-label="Previous">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+          </button>
+          <button id="stage-btn-playpause" class="t-play-btn t-play-lg" title="Play / Pause" aria-label="Play or pause">
+            <svg id="stage-play-icon" viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+          <button id="stage-btn-next" class="t-btn t-btn-lg" title="Next" aria-label="Next">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+          </button>
+          <button id="stage-btn-loop" class="t-btn" title="Repeat" aria-label="Repeat">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+          <button id="stage-btn-radio" class="t-btn" title="Roon Radio" aria-label="Roon Radio">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48 0a6 6 0 0 1 0-8.49"/></svg>
+          </button>
+          <button id="stage-btn-stop" class="t-btn" title="Stop" aria-label="Stop">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+          </button>
+        </div>
+
+        <div id="stage-volumes" class="stage-volumes"></div>
+      </div>
+
+      <aside id="stage-queue-panel" class="stage-queue-panel hidden">
+        <div class="rail-label" style="margin-bottom: 12px;">UP NEXT</div>
+        <div id="stage-queue-list" class="queue-list"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Core Connection Modal -->
+  <div id="modal-core" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-core-title">
+    <div class="modal-backdrop" data-close-modal="modal-core"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-core-title">Roon Core</h3>
+        <button class="tool-btn" data-close-modal="modal-core" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="modal-core-status" class="status-box"></div>
+
+        <form id="core-connect-form" class="stack-form">
+          <label for="core-host-input" class="field-label">SERVER ADDRESS</label>
+          <div class="input-row">
+            <input id="core-host-input" type="text" placeholder="192.168.1.50 or roon.local" autocomplete="off" required />
+            <input id="core-port-input" type="number" min="1" max="65535" value="9330" class="port-input mono" aria-label="Port" />
+          </div>
+          <p class="hint-text">
+            Default port <code>9330</code>. Inside ChromeOS Crostini NAT, enter your Roon Core LAN IP directly.
+          </p>
+          <div class="modal-actions">
+            <button type="button" id="btn-core-disconnect" class="btn btn-danger hidden">Disconnect</button>
+            <button type="submit" class="btn btn-primary">Connect</button>
+          </div>
+        </form>
+
+        <div class="discovered-section">
+          <div class="rail-label" style="margin-bottom: 8px;">DISCOVERED ON LAN (SOOD)</div>
+          <div id="discovered-cores-list" class="discovered-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zone Grouping Modal -->
+  <div id="modal-group" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-group-title">
+    <div class="modal-backdrop" data-close-modal="modal-group"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-group-title">Group Outputs</h3>
+        <button class="tool-btn" data-close-modal="modal-group" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="modal-group-body"></div>
+    </div>
+  </div>
+
+  <!-- Browse Prompt Dialog -->
+  <div id="modal-prompt" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-prompt-title">
+    <div class="modal-backdrop" data-close-modal="modal-prompt"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-prompt-title">Input</h3>
+        <button class="tool-btn" data-close-modal="modal-prompt" aria-label="Close">&times;</button>
+      </div>
+      <form id="prompt-form" class="modal-body stack-form">
+        <label id="prompt-label" for="prompt-input" class="field-label"></label>
+        <input id="prompt-input" type="text" required />
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" data-close-modal="modal-prompt">Cancel</button>
+          <button type="submit" id="prompt-submit-btn" class="btn btn-primary">Submit</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/js/main.js?v=2"></script>
+</body>
+</html>

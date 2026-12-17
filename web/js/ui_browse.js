@@ -222,26 +222,7 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
     onShowBrowseView?.();
     setHierarchy("search");
-    try {
-      const top = await api.browse(browsePayload({ pop_all: true }));
-      if (top.action === "list") {
-        const loaded = await api.browseLoad(
-          browsePayload({ level: top.list?.level ?? 0, offset: 0, count: 20 })
-        );
-        const promptItem = (loaded.items || []).find((it) => it.input_prompt);
-        if (promptItem && promptItem.item_key) {
-          await navigate({ item_key: promptItem.item_key, input: query });
-        } else {
-          currentList = loaded.list || top.list;
-          currentItems = loaded.items || [];
-          allIndexLoaded = true;
-          processedItems = null;
-          renderList();
-        }
-      }
-    } catch (err) {
-      toast(err.message, true);
-    }
+    await navigate({ pop_all: true, input: query });
   });
 
   promptForm.addEventListener("submit", async (e) => {
@@ -519,7 +500,10 @@ export function createBrowseUI({ state, getActiveZone, openModal, closeModal, to
     }
 
     const list = currentList;
-    titleEl.textContent = list?.title || "Explore";
+    titleEl.textContent =
+      list?.subtitle && !(list.image_key && (list.level ?? 0) > 0)
+        ? `${list.title} — ${list.subtitle}`
+        : list?.title || "Explore";
     const showAlbumsBar = isAlbumListView();
     subbarEl.classList.toggle("hidden", !showAlbumsBar);
     if (showAlbumsBar) {

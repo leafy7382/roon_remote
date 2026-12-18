@@ -79,6 +79,10 @@ journalctl --user -u roon-remote.service -f
 3. In Roon, open **Settings → Extensions** and click **Enable** next to **Roon Web Remote**.
 4. *(Optional)* Use your browser's **Install** or **Add to Home Screen** action to run it as a standalone PWA.
 
+> **Installing as a PWA over LAN (Android Chrome):** Chrome requires a **secure context** (`https://` with a trusted certificate, or `http://localhost`) to enable standalone PWA installation; plain `http://<lan-ip>:9335` will show *"This app cannot be installed"*. To install on Android over your LAN:
+> - **Recommended (trusted HTTPS):** Expose port `9335` over HTTPS via [Tailscale Serve](https://tailscale.com/kb/1312/serve) (`tailscale serve --bg 9335`) or a reverse proxy (Caddy/Nginx) with a valid TLS certificate.
+> - **LAN-only workaround in Chrome:** Open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, set it to **Enabled**, add `http://<host-ip>:9335`, tap **Relaunch**, then reload the page and choose **Install**.
+
 ## Configuration & CLI Flags
 
 | Flag | Environment Variable | Default | Description |

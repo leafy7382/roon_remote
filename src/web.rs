@@ -351,10 +351,26 @@ async fn get_image(
 }
 
 fn asset_response(path: &str, data: Vec<u8>) -> Response {
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let content_type = if path == "manifest.json" {
+        "application/manifest+json".to_string()
+    } else {
+        mime_guess::from_path(path)
+            .first_or_octet_stream()
+            .as_ref()
+            .to_string()
+    };
+    let cache_control = if path == "manifest.json"
+        || path == "sw.js"
+        || path.ends_with(".png")
+        || path.ends_with(".svg")
+    {
+        "no-cache"
+    } else {
+        "no-store"
+    };
     let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, mime.as_ref().parse().unwrap());
-    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(header::CONTENT_TYPE, content_type.parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, cache_control.parse().unwrap());
     (StatusCode::OK, headers, data).into_response()
 }
 

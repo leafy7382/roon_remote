@@ -261,6 +261,39 @@ async fn end_to_end_live_connect_transport_browse_and_cached_image() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/manifest+json"
+    );
+    let manifest: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let icons = manifest["icons"].as_array().expect("manifest icons array");
+    assert!(icons
+        .iter()
+        .any(|i| i["sizes"] == "192x192" && i["type"] == "image/png"));
+    assert!(icons
+        .iter()
+        .any(|i| i["sizes"] == "512x512" && i["type"] == "image/png" && i["purpose"] == "any"));
+    assert!(icons.iter().any(
+        |i| i["sizes"] == "512x512" && i["type"] == "image/png" && i["purpose"] == "maskable"
+    ));
+
+    for icon_uri in [
+        "/icon-180.png",
+        "/icon-192.png",
+        "/icon-512.png",
+        "/icon-maskable-512.png",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(icon_uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "missing {icon_uri}");
+        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']), "invalid PNG {icon_uri}");
+    }
 
     // 2. Live-configure Core endpoint via HTTP API (no restart)
     let resp = app

@@ -27,7 +27,37 @@ Then open **http://localhost:9335** in Chrome (or click Chrome's address-bar **I
 
 # Host centrally on your LAN (e.g., on your Roon Server / Pi / NAS)
 ./target/release/roon-remote --bind 0.0.0.0 --port 9335
+
+# Disable the on-disk artwork cache (keep in-memory LRU only)
+./target/release/roon-remote --no-disk-cache
 ```
+
+### Install as a systemd User Service
+
+Run `./install.sh` to build the release binary, install it to `$HOME/roon-extension/roon-remote/roon-remote`, and enable/start `~/.config/systemd/user/roon-remote.service` (re-run it anytime to upgrade):
+
+```bash
+./install.sh
+```
+
+Defaults: binds `0.0.0.0:9335`, connects to `127.0.0.1:9330`, and passes `--no-disk-cache`. Pass `--no-build` to skip `cargo build --release`, or customize with environment variables:
+
+```bash
+# Example: custom Core address, port, and enable on-disk cache
+ROON_CORE="192.168.1.50:9330" ROON_REMOTE_PORT=9335 ROON_REMOTE_ARGS="" ./install.sh
+
+# Omit --core to rely on SOOD discovery / Web UI selection
+ROON_CORE="" ./install.sh
+```
+
+Useful service commands:
+
+```bash
+systemctl --user status roon-remote.service
+journalctl --user -u roon-remote.service -f
+```
+
+> To keep the user service running after logout/across reboots, ensure lingering is enabled: `loginctl enable-linger "$USER"`.
 
 ### Keyboard Shortcuts
 

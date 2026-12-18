@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.85"
 resolver = "3"
 description = "Lightweight headless Rust daemon + embedded Web/PWA remote for Roon"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
